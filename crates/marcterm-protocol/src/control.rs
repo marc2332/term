@@ -1,0 +1,94 @@
+use crate::WorkspaceCommand;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const CONTROL_PROTOCOL: &str = "marcterm.control.v1";
+pub const MAX_INPUT_BYTES: usize = 4096;
+pub const MAX_CONTROL_MESSAGE: usize = 1024 * 1024;
+pub const MAX_ATTACHMENTS: usize = 64;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct LayoutDocument {
+    pub revision: u64,
+    pub snapshot: Option<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ControlCommand {
+    AttachTerminal {
+        request_id: u64,
+        session_id: String,
+        observe: bool,
+    },
+    DetachTerminal {
+        request_id: u64,
+        session_id: String,
+        attachment_id: String,
+    },
+    TerminalInput {
+        session_id: String,
+        attachment_id: String,
+        generation: u64,
+        data: Vec<u8>,
+    },
+    TerminalResize {
+        session_id: String,
+        attachment_id: String,
+        generation: u64,
+        rows: u16,
+        columns: u16,
+    },
+    TakeTerminalControl {
+        request_id: u64,
+        session_id: String,
+        attachment_id: String,
+    },
+    Workspace {
+        request_id: u64,
+        command: WorkspaceCommand,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ControlEvent {
+    TerminalAttached {
+        request_id: u64,
+        session_id: String,
+        attachment_id: String,
+    },
+    TerminalDetached {
+        request_id: u64,
+        attachment_id: String,
+    },
+    TerminalControl {
+        request_id: Option<u64>,
+        session_id: String,
+        attachment_id: String,
+        generation: Option<u64>,
+    },
+    Layout {
+        document: LayoutDocument,
+    },
+    WorkspaceResult {
+        request_id: u64,
+        document: LayoutDocument,
+    },
+    Error {
+        request_id: Option<u64>,
+        attachment_id: Option<String>,
+        code: ControlError,
+        message: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlError {
+    InvalidRequest,
+    NotFound,
+    StaleControl,
+    Overloaded,
+    Disconnected,
+}

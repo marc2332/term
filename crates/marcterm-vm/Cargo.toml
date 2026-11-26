@@ -1,0 +1,18 @@
+[package]
+name = "marcterm-vm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Embedded Lua plugin runtime with an abstract host API"
+
+[dependencies]
+async-channel = "2"
+futures.workspace = true
+mlua = { version = "0.11", features = ["lua54", "vendored", "async", "serialize"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

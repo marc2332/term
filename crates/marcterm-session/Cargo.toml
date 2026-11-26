@@ -1,0 +1,24 @@
+[package]
+name = "marcterm-session"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+marcterm-protocol.workspace = true
+serde.workspace = true
+dirs.workspace = true
+portable-pty = "0.9"
+rio-vt = { path = "/home/marc/Projects/rio/rio-vt", default-features = false }
+rand = "0.8"
+hex = "0.4"
+tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(unix)'.dependencies]
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+
+[dev-dependencies]
+tempfile = "3"
+serde_json.workspace = true

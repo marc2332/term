@@ -1,0 +1,11 @@
+# Copy this file to ~/.config/marcterm-server.toml.
+
+listen = "127.0.0.1:8787"
+
+# Default shell for remote terminals, independent of the client's local shell.
+shell = "bash"
+
+# data_dir = "/path/to/server-state"
+
+# Plugin source directory, resolved relative to this configuration file.
+# plugins_dir = "marcterm/plugins"

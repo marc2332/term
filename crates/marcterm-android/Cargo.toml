@@ -1,0 +1,21 @@
+[package]
+name = "marcterm-android"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Android client for marcterm"
+publish = false
+
+[lib]
+name = "marcterm_android"
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+marcterm-ui = { workspace = true, default-features = false }
+freya.workspace = true
+freya-metrics-plugin.workspace = true
+async-io.workspace = true
+jni = "0.22"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+winit = { version = "=0.31.0-beta.4", default-features = false, features = ["android-native-activity"] }

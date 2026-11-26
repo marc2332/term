@@ -1,4 +1,5 @@
 ---
+const repositoryUrl = "https://github.com/marc2332/marcterm";
 const features = [
   {
     title: "Tabs",
@@ -122,7 +123,7 @@ const features = [
           url: "https://mespin.me",
           sameAs: ["https://github.com/marc2332"],
         },
-        codeRepository: "https://github.com/marc2332/term",
+        codeRepository: repositoryUrl,
       })}
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -146,7 +147,7 @@ const features = [
         </p>
         <div class="actions">
           <a class="button primary" href="#install">Install</a>
-          <a class="button" href="https://github.com/marc2332/term">Source code</a>
+          <a class="button" href={repositoryUrl}>Source code</a>
         </div>
       </header>
 
@@ -178,7 +179,7 @@ const features = [
           <a href="https://freyaui.dev">Freya</a>, a native GUI
           framework. That means real GPU rendering, low input latency, and a
           small footprint. The full source code is available
-          <a href="https://github.com/marc2332/term">on GitHub</a>.
+          <a href={repositoryUrl}>on GitHub</a>.
         </p>
       </section>
 
@@ -195,12 +196,12 @@ const features = [
           </thead>
           <tbody>
             {
-              features.map((f) => (
+              features.map((feature) => (
                 <tr>
-                  <th scope="row">{f.title}</th>
-                  <td>{f.text}</td>
+                  <th scope="row">{feature.title}</th>
+                  <td>{feature.text}</td>
                   <td class="keys-col">
-                    {f.keys.map((k) => <kbd>{k}</kbd>)}
+                    {feature.keys.map((key) => <kbd>{key}</kbd>)}
                   </td>
                 </tr>
               ))
@@ -228,7 +229,7 @@ const features = [
           <strong>marcterm</strong> is made by
           <a href="https://mespin.me">Marc Espin</a> ·
           <a href="https://github.com/marc2332">GitHub</a> ·
-          <a href="https://github.com/marc2332/term">Source code</a>
+          <a href={repositoryUrl}>Source code</a>
         </p>
       </footer>
     </main>

@@ -33,8 +33,10 @@ Release packages are built on Ubuntu 24.04 for amd64. Older distributions may re
 
 ### Cargo
 
+Build and install the desktop package from a checkout:
+
 ```sh
-cargo install --git https://github.com/marc2332/term
+cargo install --path crates/marcterm-desktop
 ```
 
 ## ✨ Features
@@ -81,7 +83,12 @@ cargo install --git https://github.com/marc2332/term
 
 ## ⚙️ Configuration
 
-marcterm reads its config from `~/.config/marcterm.toml`.
+Client and server settings use separate files in the platform config directory (`~/.config` on Linux):
+
+- `marcterm.toml`: client settings.
+- `marcterm-server.toml`: server listener, default shell, and data directory.
+
+The client config looks like this:
 
 ```toml
 # Shell binary to launch.
@@ -90,7 +97,7 @@ shell = "bash"
 # Font size in logical pixels.
 font_size = 14.0
 
-# Font family used by the terminal. Uses freya's default when not set.
+# Font family used by the terminal. Defaults to the bundled Maple Mono NF.
 # font_family = "Cascadia Code"
 ```
 
@@ -98,15 +105,46 @@ Copy the bundled `marcterm.demo.toml` as a starting point:
 
 ```sh
 cp marcterm.demo.toml ~/.config/marcterm.toml
+cp marcterm-server.demo.toml ~/.config/marcterm-server.toml
 ```
+
+## Worktree ordering
+
+The server sorts worktrees on every load and refresh. The main worktree stays first, followed by PR status, awake before sleeping, changes before clean, newest commit, and branch type. Awake means a terminal exists in that worktree within the current workspace, not recent terminal output.
+
+PR fetching is part of the listing with a 15-second timeout. Failed lookups use cached statuses when available, otherwise unknown status. Groups keep their saved order and their members follow server order. Manual worktree ordering and the sort button are no longer used.
+
+## Worktree archiving
+
+Archiving removes linked worktree directories through marcgit and keeps their branches.
+Dirty worktrees require confirmation before discarding changes, including inside submodules.
+Enable the project's sidebar filter to search worktrees and local branches without a checkout. Branch-only rows have a plus-branch icon. Click one to recreate its worktree and open a terminal.
+Existing worktrees are always listed. Legacy hide-only archive flags are ignored and never trigger automatic deletion.
 
 ## 🔨 Building from source
 
+The workspace currently uses the local marcgit library checkout at `../../marcgit/trunk`, relative to this workspace root.
+
 ```sh
-cargo build --release
+cargo build --locked --release
+cargo check --locked --workspace
 ```
 
-The compiled binary will be at `target/release/marcterm`.
+### Nix development environments
+
+```sh
+nix develop
+cargo run --package marcterm-desktop
+```
+
+Android:
+
+```sh
+nix develop .#android
+just android-check
+just android
+```
+
 
 ### Build a Debian package
 
@@ -114,16 +152,16 @@ On Debian or Ubuntu, install `dpkg-dev` and the native build dependencies, then 
 
 ```sh
 cargo install cargo-deb --version 3.8.0 --locked
-cargo deb
+cargo deb --package marcterm-desktop
 ```
 
-`cargo-deb` builds the release binary and creates a `.deb` in Cargo's `target/debian` directory using the metadata in `Cargo.toml`. The package includes `/usr/share/applications/io.marc.term.desktop` and its icon.
+`cargo-deb` builds the release binary and creates a `.deb` in Cargo's `target/debian` directory using the metadata in `crates/marcterm-desktop/Cargo.toml`. The package includes `/usr/share/applications/io.marc.term.desktop` and its icon.
 
 To package an existing native release build into a chosen directory:
 
 ```sh
 mkdir -p dist
-cargo deb --no-build --output ./dist/
+cargo deb --package marcterm-desktop --no-build --output ./dist/
 ```
 
 Build on the oldest distribution you intend to support so the generated library dependencies remain compatible.

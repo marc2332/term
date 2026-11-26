@@ -1,0 +1,40 @@
+[package]
+name = "marcterm-ui"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared Freya UI for marcterm clients"
+publish = false
+
+[features]
+simulate-android = []
+
+[dependencies]
+freya-drag-sheet.workspace = true
+freya = { workspace = true, features = ["terminal"] }
+freya-metrics-plugin.workspace = true
+rio-vt = { version = "=0.5.29", default-features = false }
+marcterm-client.workspace = true
+marcterm-protocol.workspace = true
+marcterm-secrets.workspace = true
+marcterm-projects.workspace = true
+async-channel = "2"
+async-fs = "2"
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+dirs.workspace = true
+futures.workspace = true
+blocking.workspace = true
+async-io.workspace = true
+open.workspace = true
+tracing.workspace = true
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+
+[dev-dependencies]
+keyring-core = "1"
+freya-testing.workspace = true
+marcterm-server = { path = "../marcterm-server" }
+axum = "0.8"

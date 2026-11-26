@@ -1,2 +1,7 @@
 target
+.marcterm-dev/
 result
+**/local.properties
+**/jniLibs/
+*.jks
+*.keystore

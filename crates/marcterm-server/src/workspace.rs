@@ -1,0 +1,453 @@
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+
+use crate::workspaces::SessionState;
+use axum::Json;
+use axum::extract::Path;
+use axum::http::StatusCode;
+use marcterm_protocol::{
+    LayoutDocument, MAX_CONTROL_MESSAGE, WorkspaceCommand, WorkspaceLayout, WorkspacePanel,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::api::{ApiError, ServerState};
+use crate::storage::AtomicFile;
+
+pub(crate) fn routes() -> axum::Router<ServerState> {
+    use axum::{
+        extract::DefaultBodyLimit,
+        routing::{get, put},
+    };
+
+    axum::Router::new()
+        .route("/api/workspace", get(load_files))
+        .route("/api/workspace/layout", get(load_layout).put(save_layout))
+        .route("/api/workspace/{file}", put(save_file))
+        .layer(DefaultBodyLimit::max(1024 * 1024))
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+pub struct SharedLayout {
+    revision: u64,
+    snapshot: Option<Arc<Value>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    panel_keys: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    replacements: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+pub struct LayoutUpdate {
+    revision: u64,
+    snapshot: Value,
+}
+
+#[derive(Deserialize, Serialize)]
+struct StoredLayout {
+    version: u32,
+    layout: SharedLayout,
+}
+
+pub async fn load_layout(state: SessionState) -> Json<SharedLayout> {
+    Json(state.layout.lock().await.clone())
+}
+
+pub async fn save_layout(
+    state: SessionState,
+    Json(update): Json<LayoutUpdate>,
+) -> Result<(StatusCode, Json<SharedLayout>), ApiError> {
+    let (accepted, layout) = SharedLayout::update(&state, update.revision, update.snapshot).await?;
+    Ok((
+        if accepted {
+            StatusCode::OK
+        } else {
+            StatusCode::CONFLICT
+        },
+        Json(layout),
+    ))
+}
+
+impl SharedLayout {
+    pub(crate) async fn load(state: &SessionState) -> Result<(), String> {
+        let path = state.workspace_directory().join("layout.json");
+        let layout = tokio::task::spawn_blocking(move || match std::fs::read(path) {
+            Ok(bytes) => {
+                if bytes.len() > 2 * 1024 * 1024 {
+                    return Err("Stored workspace exceeds size limit".to_owned());
+                }
+
+                let stored: StoredLayout =
+                    serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+                if stored.version != 1 {
+                    return Err("Unsupported workspace document version".into());
+                }
+                stored.layout.workspace().map_err(|error| error.1)?;
+                Ok(stored.layout)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error.to_string()),
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        *state.layout.lock().await = layout.clone();
+        state.layout_changes.send_replace(layout);
+        Ok(())
+    }
+
+    pub(crate) fn document(&self) -> LayoutDocument {
+        LayoutDocument {
+            revision: self.revision,
+            snapshot: self.snapshot.as_deref().cloned(),
+        }
+    }
+
+    pub(crate) fn workspace(&self) -> Result<WorkspaceLayout, ApiError> {
+        let workspace = self
+            .snapshot
+            .as_deref()
+            .cloned()
+            .map(serde_json::from_value::<WorkspaceLayout>)
+            .transpose()
+            .map_err(ApiError::bad_request)?
+            .unwrap_or_default();
+        workspace.validate().map_err(ApiError::bad_request)?;
+        Ok(workspace)
+    }
+
+    pub(crate) fn current_session(&self, id: &str) -> String {
+        self.replacements
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    pub(crate) fn panel_key(&self, id: &str) -> String {
+        self.panel_keys
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    pub(crate) async fn commit(
+        &mut self,
+        state: &SessionState,
+        mut candidate: Self,
+    ) -> Result<Self, ApiError> {
+        candidate.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| ApiError::bad_request("Layout revision exhausted"))?;
+        if candidate.panel_keys.len() > 4096 || candidate.replacements.len() > 4096 {
+            return Err(ApiError::bad_request("Workspace association limit reached"));
+        }
+
+        let path = state.workspace_directory().join("layout.json");
+        let contents = serde_json::to_string(&StoredLayout {
+            version: 1,
+            layout: candidate.clone(),
+        })
+        .map_err(ApiError::internal)?;
+        tokio::task::spawn_blocking(move || AtomicFile::save(&path, &contents))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::internal)?;
+        *self = candidate.clone();
+        state.layout_changes.send_replace(candidate.clone());
+        Ok(candidate)
+    }
+
+    pub(crate) async fn register_terminal(
+        state: &SessionState,
+        id: &str,
+        previous: Option<&str>,
+        require_previous: bool,
+    ) -> Result<String, ApiError> {
+        let mut layout = state.layout.lock().await;
+        let mut candidate = layout.clone();
+        if require_previous
+            && !previous.is_some_and(|id| {
+                candidate.workspace().is_ok_and(|workspace| {
+                    workspace
+                        .session_ids()
+                        .iter()
+                        .any(|session_id| session_id == id)
+                })
+            })
+        {
+            return Err(ApiError::bad_request(
+                "Panel was removed during terminal creation",
+            ));
+        }
+        let key = previous
+            .map(|previous| candidate.panel_key(previous))
+            .unwrap_or_else(|| id.to_owned());
+        if key != id {
+            candidate.panel_keys.insert(id.to_owned(), key.clone());
+        }
+        if let Some(previous) = previous {
+            candidate.panel_keys.remove(previous);
+            for replacement in candidate.replacements.values_mut() {
+                if replacement == previous {
+                    *replacement = id.to_owned();
+                }
+            }
+            candidate
+                .replacements
+                .insert(previous.to_owned(), id.to_owned());
+            if let Some(snapshot) = &candidate.snapshot {
+                let mut snapshot = snapshot.as_ref().clone();
+                Self::map_snapshot(&mut snapshot, &candidate.replacements);
+                candidate.snapshot = Some(Arc::new(snapshot));
+            }
+        }
+        layout.commit(state, candidate).await?;
+        Ok(key)
+    }
+
+    pub(crate) fn terminals(&self) -> Result<Vec<(String, Option<std::path::PathBuf>)>, ApiError> {
+        let workspace = self.workspace()?;
+        let mut terminals = Vec::new();
+        for tab in workspace
+            .loose_tabs
+            .iter()
+            .chain(workspace.projects.iter().flat_map(|project| &project.tabs))
+        {
+            Self::collect_terminals(&tab.layout, &mut terminals);
+        }
+        Ok(terminals)
+    }
+
+    fn collect_terminals(
+        panel: &WorkspacePanel,
+        terminals: &mut Vec<(String, Option<std::path::PathBuf>)>,
+    ) {
+        match panel {
+            WorkspacePanel::Leaf { session_id, cwd } => {
+                terminals.push((session_id.clone(), cwd.clone()))
+            }
+            WorkspacePanel::Horizontal(first, second) | WorkspacePanel::Vertical(first, second) => {
+                Self::collect_terminals(first, terminals);
+                Self::collect_terminals(second, terminals);
+            }
+        }
+    }
+
+    fn map_snapshot(value: &mut Value, replacements: &BTreeMap<String, String>) {
+        match value {
+            Value::Object(object) => {
+                if let Some(Value::Object(leaf)) = object.get_mut("Leaf")
+                    && let Some(Value::String(session_id)) = leaf.get_mut("session_id")
+                    && let Some(replacement) = replacements.get(session_id)
+                {
+                    *session_id = replacement.clone();
+                }
+                for value in object.values_mut() {
+                    Self::map_snapshot(value, replacements);
+                }
+            }
+            Value::Array(values) => {
+                for value in values {
+                    Self::map_snapshot(value, replacements);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) async fn command(
+        state: &SessionState,
+        command: WorkspaceCommand,
+    ) -> Result<Self, ApiError> {
+        let state = state.clone();
+        tokio::spawn(async move { Self::command_inner(&state, command).await })
+            .await
+            .map_err(ApiError::internal)?
+    }
+
+    async fn command_inner(
+        state: &SessionState,
+        command: WorkspaceCommand,
+    ) -> Result<Self, ApiError> {
+        let mut layout = state.layout.lock().await;
+        state.ensure_running()?;
+        let mut workspace = layout.workspace()?;
+        let previous: HashSet<_> = workspace.session_ids().into_iter().collect();
+        workspace.apply(command).map_err(ApiError::bad_request)?;
+        workspace.validate().map_err(ApiError::bad_request)?;
+        let current: HashSet<_> = workspace.session_ids().into_iter().collect();
+        {
+            let sessions = state.sessions.lock().await;
+            if current
+                .difference(&previous)
+                .any(|id| !sessions.contains_key(id))
+            {
+                return Err(ApiError::bad_request("Terminal session does not exist"));
+            }
+        }
+        let snapshot = serde_json::to_value(workspace).map_err(ApiError::internal)?;
+        Self::validate_size(&snapshot)?;
+        let mut candidate = layout.clone();
+        candidate.snapshot = Some(Arc::new(snapshot));
+        let removed: Vec<_> = previous
+            .difference(&current)
+            .map(|id| (id.clone(), candidate.panel_key(id)))
+            .collect();
+        for (id, _) in &removed {
+            candidate.prune(id);
+        }
+        let document = layout.commit(state, candidate).await?;
+        drop(layout);
+
+        for (id, key) in removed {
+            state.close_terminal(&id).await?;
+            state
+                .plugins
+                .event(
+                    "panel.closed",
+                    serde_json::json!({ "session_id": id, "panel_key": key }),
+                )
+                .await;
+        }
+        for id in current.difference(&previous) {
+            state.plugin_event("panel.created", id).await;
+        }
+        Ok(document)
+    }
+
+    fn validate_size(snapshot: &Value) -> Result<(), ApiError> {
+        if serde_json::to_vec(snapshot)
+            .map_err(ApiError::bad_request)?
+            .len()
+            > MAX_CONTROL_MESSAGE - 1024
+        {
+            return Err(ApiError::bad_request("Workspace layout exceeds size limit"));
+        }
+        Ok(())
+    }
+
+    fn prune(&mut self, id: &str) {
+        self.panel_keys.remove(id);
+        self.replacements
+            .retain(|previous, current| previous != id && current != id);
+    }
+
+    pub(crate) async fn update(
+        state: &SessionState,
+        revision: u64,
+        snapshot: Value,
+    ) -> Result<(bool, Self), ApiError> {
+        let state = state.clone();
+        tokio::spawn(async move { Self::update_inner(&state, revision, snapshot).await })
+            .await
+            .map_err(ApiError::internal)?
+    }
+
+    async fn update_inner(
+        state: &SessionState,
+        revision: u64,
+        mut snapshot: Value,
+    ) -> Result<(bool, Self), ApiError> {
+        if !snapshot.get("projects").is_some_and(Value::is_array)
+            || !snapshot.get("loose_tabs").is_some_and(Value::is_array)
+        {
+            return Err(ApiError::bad_request("Invalid workspace layout"));
+        }
+        Self::validate_size(&snapshot)?;
+        let mut layout = state.layout.lock().await;
+        state.ensure_running()?;
+        if layout.revision != revision {
+            return Ok((false, layout.clone()));
+        }
+        Self::map_snapshot(&mut snapshot, &layout.replacements);
+        let workspace: WorkspaceLayout =
+            serde_json::from_value(snapshot.clone()).map_err(ApiError::bad_request)?;
+        workspace.validate().map_err(ApiError::bad_request)?;
+        let previous: HashSet<_> = layout.workspace()?.session_ids().into_iter().collect();
+        let current: HashSet<_> = workspace.session_ids().into_iter().collect();
+        {
+            let sessions = state.sessions.lock().await;
+            if current
+                .difference(&previous)
+                .any(|id| !sessions.contains_key(id))
+            {
+                return Err(ApiError::bad_request(
+                    "Terminal does not belong to this session",
+                ));
+            }
+        }
+        let mut candidate = layout.clone();
+        candidate.snapshot = Some(Arc::new(snapshot));
+        let removed: Vec<_> = previous
+            .difference(&current)
+            .map(|id| (id.clone(), candidate.panel_key(id)))
+            .collect();
+        for (id, _) in &removed {
+            candidate.prune(id);
+        }
+        let document = layout.commit(state, candidate).await?;
+        drop(layout);
+        for (id, key) in removed {
+            state.close_terminal(&id).await?;
+            state
+                .plugins
+                .event(
+                    "panel.closed",
+                    serde_json::json!({ "session_id": id, "panel_key": key }),
+                )
+                .await;
+        }
+        for id in current.difference(&previous) {
+            state.plugin_event("panel.created", id).await;
+        }
+        Ok((true, document))
+    }
+}
+
+const FILES: [&str; 3] = ["projects.json", "project-prefs.json", "archived.json"];
+
+pub async fn load_files(state: SessionState) -> Result<Json<Map<String, Value>>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let directory = state.workspace_directory();
+        let mut documents = Map::new();
+        for name in FILES {
+            match std::fs::read(directory.join(name)) {
+                Ok(bytes) => {
+                    documents.insert(
+                        name.to_owned(),
+                        serde_json::from_slice(&bytes).map_err(ApiError::bad_request)?,
+                    );
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(ApiError::bad_request(error)),
+            }
+        }
+        Ok(Json(documents))
+    })
+    .await
+    .map_err(ApiError::bad_request)?
+}
+
+pub async fn save_file(
+    state: SessionState,
+    Path(name): Path<String>,
+    Json(value): Json<Value>,
+) -> Result<StatusCode, ApiError> {
+    if !FILES.contains(&name.as_str()) || !value.is_array() {
+        return Err(ApiError::bad_request("Invalid workspace document"));
+    }
+    tokio::spawn(async move {
+        let _layout = state.layout.lock().await;
+        state.ensure_running()?;
+        let path = state.workspace_directory().join(name);
+        tokio::task::spawn_blocking(move || {
+            let contents = serde_json::to_string(&value).map_err(ApiError::bad_request)?;
+            AtomicFile::save(&path, &contents).map_err(ApiError::bad_request)?;
+            Ok(StatusCode::NO_CONTENT)
+        })
+        .await
+        .map_err(ApiError::internal)?
+    })
+    .await
+    .map_err(ApiError::internal)?
+}

@@ -1,0 +1,49 @@
+[package]
+name = "marcterm-desktop"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Desktop client for marcterm"
+publish = false
+
+[[bin]]
+name = "marcterm"
+path = "src/main.rs"
+
+[features]
+simulate-android = ["marcterm-ui/simulate-android"]
+
+[dependencies]
+marcterm-ui.workspace = true
+marcterm-secrets.workspace = true
+marcterm-server = { path = "../marcterm-server" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+tracing-subscriber.workspace = true
+freya = { workspace = true, features = ["borderless"] }
+freya-metrics-plugin.workspace = true
+clap.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+marcterm-client.workspace = true
+rio-vt = { version = "=0.5.29", default-features = false }
+tempfile = "3"
+serde_json.workspace = true
+
+[package.metadata.deb]
+name = "marcterm"
+maintainer = "Marc Espin <marc@mespin.me>"
+license-file = ["../../LICENSE.md", "0"]
+extended-description = "Terminal emulator built with Freya and Rust. Supports tabs, split panels, Git worktrees and persistent sessions."
+depends = "$auto, libvulkan1, libwayland-client0, libx11-6, libxcursor1, libxkbcommon0, xdg-utils"
+suggests = "gh"
+section = "x11"
+priority = "optional"
+assets = [
+  ["target/release/marcterm", "usr/bin/marcterm", "755"],
+  ["../../packaging/io.marc.term.desktop", "usr/share/applications/io.marc.term.desktop", "644"],
+  ["../../packaging/io.marc.term.metainfo.xml", "usr/share/metainfo/io.marc.term.metainfo.xml", "644"],
+  ["../../icon.png", "usr/share/icons/hicolor/128x128/apps/io.marc.term.png", "644"],
+  ["target/release/build/freya-skia-bindings-*/out/skia/LICENSE_SKIA", "usr/share/doc/marcterm/", "644"],
+]
