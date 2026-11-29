@@ -209,7 +209,7 @@ impl Component for WorktreeRow {
         let is_active = tab.is_some_and(|t| t.active);
 
         let background: Color = if is_active {
-            *theme.read().get_var::<Color>(ColorRole::Active.key())
+            theme.read().color(ColorRole::Active)
         } else {
             Color::TRANSPARENT
         };

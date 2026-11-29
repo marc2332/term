@@ -19,7 +19,7 @@ impl ComponentOwned for TerminalStatus {
     fn render(self) -> impl IntoElement {
         let theme = use_theme();
         let theme = theme.read();
-        let warning = *theme.get_var::<Color>(ColorRole::Warning.key());
+        let warning = theme.color(ColorRole::Warning);
         rect()
             .width(Size::fill())
             .horizontal()

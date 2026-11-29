@@ -141,11 +141,9 @@ impl WorkspaceRow {
 impl ComponentOwned for WorkspaceRow {
     fn render(self) -> impl IntoElement {
         let theme = use_theme();
-        let muted_color = self.muted_title.then(|| {
-            *theme
-                .read()
-                .get_var::<Color>(ColorRole::TextPlaceholder.key())
-        });
+        let muted_color = self
+            .muted_title
+            .then(|| theme.read().color(ColorRole::TextPlaceholder));
 
         let title = self.title_editor.unwrap_or_else(|| {
             if let Some(prefix) = self.title_prefix {

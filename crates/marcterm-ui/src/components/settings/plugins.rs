@@ -25,7 +25,7 @@ impl Component for PluginsView {
                 label()
                     .text("Plugins loaded by the connected server.")
                     .body()
-                    .color(*theme.get_var::<Color>(ColorRole::TextSecondary.key()))
+                    .color(theme.color(ColorRole::TextSecondary))
                     .max_lines(3),
             )
             .child(match &*plugins.state().read() {
@@ -45,7 +45,7 @@ impl Component for PluginsView {
                             label()
                                 .text(format!("Unable to load plugins: {error}"))
                                 .max_lines(5)
-                                .color(*theme.get_var::<Color>(ColorRole::Error.key())),
+                                .color(theme.color(ColorRole::Error)),
                         )
                         .child(Button::new().on_press(on_press).child("Retry"))
                         .into_element()
@@ -66,12 +66,8 @@ impl Component for PluginsView {
                             .corner_radius(
                                 *theme.get_var::<CornerRadius>(CornerRadiusRole::Lg.key()),
                             )
-                            .background(*theme.get_var::<Color>(ColorRole::SurfacePrimary.key()))
-                            .border(
-                                Border::new()
-                                    .width(1.)
-                                    .fill(*theme.get_var::<Color>(ColorRole::Border.key())),
-                            )
+                            .background(theme.color(ColorRole::SurfacePrimary))
+                            .border(Border::new().width(1.).fill(theme.color(ColorRole::Border)))
                             .horizontal()
                             .cross_align(Alignment::Center)
                             .spacing(12.)
@@ -84,9 +80,7 @@ impl Component for PluginsView {
                                         SvgViewer::new(lucide::puzzle())
                                             .width(Size::px(22.))
                                             .height(Size::px(22.))
-                                            .stroke(
-                                                *theme.get_var::<Color>(ColorRole::Primary.key()),
-                                            ),
+                                            .stroke(theme.color(ColorRole::Primary)),
                                     ),
                             )
                             .child(

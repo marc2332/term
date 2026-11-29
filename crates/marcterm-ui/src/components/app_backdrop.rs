@@ -13,7 +13,7 @@ impl Component for AppBackdrop {
             .variables
             .try_get::<Fill>(AppTheme::BACKDROP)
             .cloned()
-            .unwrap_or_else(|| (*theme.get_var::<Color>(ColorRole::Background.key())).into());
+            .unwrap_or_else(|| theme.color(ColorRole::Background).into());
 
         rect()
             .position(Position::new_absolute().left(0.).top(0.))

@@ -140,9 +140,7 @@ impl Component for ClientView {
             .is_some_and(|device| device.connection.is_some());
         let keyboard_height = *environment.keyboard_height.read();
         let insets = *environment.safe_area.read();
-        let bar_background = *theme
-            .read()
-            .get_var::<Color>(ColorRole::SurfaceTertiary.key());
+        let bar_background = theme.read().color(ColorRole::SurfaceTertiary);
         let destinations: &'static [_] = if workspace.is_some()
             && (route.workspace() || active == Some(NavDestination::Settings))
         {

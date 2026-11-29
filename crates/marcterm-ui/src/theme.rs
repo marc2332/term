@@ -59,9 +59,9 @@ impl AppTheme {
         let backdrop = LinearGradient::new()
             .dither(true)
             .angle(315.)
-            .stop((*theme.get_var::<Color>(TextInverse.key()) * 0.8, 0.))
-            .stop((*theme.get_var::<Color>(Background.key()), 50.))
-            .stop((*theme.get_var::<Color>(SurfaceSecondary.key()), 100.));
+            .stop((theme.color(TextInverse) * 0.8, 0.))
+            .stop((theme.color(Background), 50.))
+            .stop((theme.color(SurfaceSecondary), 100.));
         theme.set_var(Self::BACKDROP, Fill::from(backdrop));
         theme.set_var("marcterm.control_hover", Color::from_argb(120, 80, 78, 86));
         theme.set_var(

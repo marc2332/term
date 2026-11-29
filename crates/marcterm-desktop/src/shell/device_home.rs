@@ -179,8 +179,8 @@ impl ComponentOwned for DeviceCard {
         let disconnect_label = format!("Disconnect {}", profile.name);
         let theme = use_theme();
         let theme = theme.read();
-        let secondary = *theme.get_var::<Color>(ColorRole::TextSecondary.key());
-        let success = *theme.get_var::<Color>(ColorRole::Success.key());
+        let secondary = theme.color(ColorRole::TextSecondary);
+        let success = theme.color(ColorRole::Success);
 
         let on_select = move |_| navigation.select(context, id.clone());
 

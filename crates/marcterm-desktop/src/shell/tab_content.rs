@@ -80,7 +80,7 @@ impl Component for TabContent {
                         .layer(Layer::OverlayLevel(2))
                         .interactive(expanded.is_some())
                         .background(if expanded.is_some() {
-                            *theme.read().get_var::<Color>(ColorRole::Overlay.key())
+                            theme.read().color(ColorRole::Overlay)
                         } else {
                             Color::TRANSPARENT
                         })

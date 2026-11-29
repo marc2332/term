@@ -26,9 +26,9 @@ impl Component for Devices {
         }
 
         let theme = theme.read();
-        let surface = *theme.get_var::<Color>(ColorRole::SurfaceTertiary.key());
-        let accent = *theme.get_var::<Color>(ColorRole::Primary.key());
-        let secondary = *theme.get_var::<Color>(ColorRole::TextSecondary.key());
+        let surface = theme.color(ColorRole::SurfaceTertiary);
+        let accent = theme.color(ColorRole::Primary);
+        let secondary = theme.color(ColorRole::TextSecondary);
 
         let on_press = |_| RouterContext::get().push(Route::AddDevice);
 

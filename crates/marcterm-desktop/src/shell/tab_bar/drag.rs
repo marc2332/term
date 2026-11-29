@@ -213,7 +213,7 @@ impl SidebarItem {
 
 pub(crate) fn drag_preview(content: impl IntoElement) -> Rect {
     let theme = consume_context::<State<Theme>>();
-    let background = *theme.read().get_var::<Color>(ColorRole::Active.key());
+    let background = theme.read().color(ColorRole::Active);
 
     rect()
         .width(Size::px(260.))

@@ -141,10 +141,8 @@ impl ComponentOwned for SnapReveal {
             1.
         };
         let theme = theme.read();
-        let background = theme
-            .get_var::<Color>(ColorRole::Background.key())
-            .with_af32(opacity);
-        let focus_border = *theme.get_var::<Color>(ColorRole::BorderFocus.key());
+        let background = theme.color(ColorRole::Background).with_af32(opacity);
+        let focus_border = theme.color(ColorRole::BorderFocus);
 
         rect()
             .expanded()

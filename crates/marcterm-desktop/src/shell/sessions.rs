@@ -199,10 +199,8 @@ impl Component for SessionRow {
 
         let editing = rename.is_editing();
         let enabled = !*busy.read();
-        let separator_color = *theme.read().get_var::<Color>(ColorRole::Border.key());
-        let secondary = *theme
-            .read()
-            .get_var::<Color>(ColorRole::TextSecondary.key());
+        let separator_color = theme.read().color(ColorRole::Border);
+        let secondary = theme.read().color(ColorRole::TextSecondary);
         let device_id = self.device_id.clone();
         let id = self.id.clone();
 

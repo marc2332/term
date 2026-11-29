@@ -32,9 +32,9 @@ impl Component for TerminalProgress {
                 .width(Size::px(14.))
                 .height(Size::px(14.))
                 .stroke(if self.report.state == ProgressState::Error {
-                    *theme.read().get_var::<Color>(ColorRole::Error.key())
+                    theme.read().color(ColorRole::Error)
                 } else {
-                    *theme.read().get_var::<Color>(ColorRole::Warning.key())
+                    theme.read().color(ColorRole::Warning)
                 })
                 .a11y_role(AccessibilityRole::ProgressIndicator)
                 .a11y_alt(description.clone())
@@ -42,7 +42,7 @@ impl Component for TerminalProgress {
             }
             ProgressState::Set | ProgressState::Indeterminate => CircularLoader::new()
                 .size(14.)
-                .primary_color(*theme.read().get_var::<Color>(ColorRole::Primary.key()))
+                .primary_color(theme.read().color(ColorRole::Primary))
                 .a11y_alt(description.clone())
                 .into_element(),
             ProgressState::Remove => rect().into_element(),

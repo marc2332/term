@@ -180,7 +180,7 @@ impl Component for SessionRow {
         let active = state.active_tab().map(|tab| tab.id);
         let theme = use_theme();
         let theme = theme.read();
-        let secondary = *theme.get_var::<Color>(ColorRole::TextSecondary.key());
+        let secondary = theme.color(ColorRole::TextSecondary);
         let caption = |text| label().text(text).caption().color(secondary);
         let indented = matches!(self, Self::Worktree(..) | Self::Tab { indented: true, .. });
         let padding = if matches!(self, Self::Worktree(..) | Self::Tab { .. }) {
@@ -245,7 +245,7 @@ impl Component for SessionRow {
                         Button::new()
                             .flat()
                             .expanded()
-                            .background(*theme.get_var::<Color>(ColorRole::SurfaceTertiary.key()))
+                            .background(theme.color(ColorRole::SurfaceTertiary))
                             .on_press(on_press)
                             .on_secondary_down(on_secondary_down)
                             .rounded_ripple()
@@ -335,7 +335,8 @@ impl SessionEntry {
 impl Component for SessionEntry {
     fn render(&self) -> impl IntoElement {
         let mut radio = use_radio(AppChannel::Tabs);
-        let selected = *use_theme().read().get_var::<Color>(ColorRole::Active.key());
+        let theme = use_theme();
+
         let target = self.target.clone();
         let menu = if let EntryTarget::Tab { id, worktree } = target {
             Some(move || {
@@ -375,6 +376,8 @@ impl Component for SessionEntry {
                 ContextMenu::open(menu());
             }
         };
+
+        let selected = theme.read().color(ColorRole::Active);
 
         LongPress::new(on_long_press)
             .enabled(menu.is_some())

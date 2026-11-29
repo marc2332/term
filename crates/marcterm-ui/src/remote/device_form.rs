@@ -131,7 +131,7 @@ impl ComponentOwned for DeviceForm {
             ConnectionStatus::Failed(message) => Some(message.clone()),
             _ => None,
         };
-        let error_color = *theme.read().get_var::<Color>(ColorRole::Error.key());
+        let error_color = theme.read().color(ColorRole::Error);
         let paste_button = TooltipContainer::new(Tooltip::new_text("Paste from clipboard")).child(
             Button::new()
                 .flat()

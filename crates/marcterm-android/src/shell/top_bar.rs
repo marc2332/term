@@ -40,8 +40,8 @@ impl Component for TopBar {
     fn render(&self) -> impl IntoElement {
         let theme = use_theme();
         let theme = theme.read();
-        let surface = *theme.get_var::<Color>(ColorRole::SurfaceTertiary.key());
-        let secondary = *theme.get_var::<Color>(ColorRole::TextSecondary.key());
+        let surface = theme.color(ColorRole::SurfaceTertiary);
+        let secondary = theme.color(ColorRole::TextSecondary);
 
         rect()
             .width(Size::fill())

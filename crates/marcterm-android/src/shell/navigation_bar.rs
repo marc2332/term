@@ -57,7 +57,7 @@ impl Component for NavigationBar {
         rect()
             .width(Size::fill())
             .padding(8.)
-            .background(*theme.get_var::<Color>(ColorRole::SurfaceTertiary.key()))
+            .background(theme.color(ColorRole::SurfaceTertiary))
             .horizontal()
             .content(Content::flex())
             .spacing(4.)
@@ -96,7 +96,7 @@ impl Component for NavItem {
         let color = if self.selected {
             accent
         } else {
-            *theme.get_var::<Color>(ColorRole::TextSecondary.key())
+            theme.color(ColorRole::TextSecondary)
         };
         let destination = self.destination;
         let on_select = self.on_select.clone();

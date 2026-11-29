@@ -86,7 +86,7 @@ impl ComponentOwned for Panel {
             )
         );
         let can_take_control = matches!(remote_phase, Some(RemotePhase::Observing));
-        let separator_color = *theme.read().get_var::<Color>(ColorRole::Border.key());
+        let separator_color = theme.read().color(ColorRole::Border);
 
         let open_menu: EventHandler<bool> = {
             let backend = backend.clone();

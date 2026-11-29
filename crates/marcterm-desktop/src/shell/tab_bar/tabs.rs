@@ -59,7 +59,7 @@ impl Component for TabButton {
             use_rename(move |name| radio.async_apply(AppAction::RenameTab { tab_id, name }));
 
         let background: Color = if is_active {
-            *theme.read().get_var::<Color>(ColorRole::Active.key())
+            theme.read().color(ColorRole::Active)
         } else {
             Color::TRANSPARENT
         };
@@ -89,7 +89,7 @@ impl Component for TabButton {
                 is_hovered.then(|| close_button(tab_id, radio, SvgViewer::new(lucide::x()))),
             );
 
-        let separator_color = *theme.read().get_var::<Color>(ColorRole::Border.key());
+        let separator_color = theme.read().color(ColorRole::Border);
         let open_menu: EventHandler<bool> = (move |from_down: bool| {
             let rename_title = custom_title.clone();
             let (in_group, path) = match radio.read().tab(tab_id) {

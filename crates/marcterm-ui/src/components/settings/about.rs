@@ -33,7 +33,7 @@ impl Component for AboutView {
                 label()
                     .text(format!("Version {}", env!("CARGO_PKG_VERSION")))
                     .body()
-                    .color(*theme.get_var::<Color>(ColorRole::TextSecondary.key())),
+                    .color(theme.color(ColorRole::TextSecondary)),
             )
             .child(
                 rect()
@@ -43,14 +43,14 @@ impl Component for AboutView {
                         Link::new("https://term.mespin.me").child(
                             label()
                                 .text("Website")
-                                .color(*theme.get_var::<Color>(ColorRole::Primary.key())),
+                                .color(theme.color(ColorRole::Primary)),
                         ),
                     )
                     .child(
                         Link::new("https://github.com/marc2332/term").child(
                             label()
                                 .text("Source code")
-                                .color(*theme.get_var::<Color>(ColorRole::Primary.key())),
+                                .color(theme.color(ColorRole::Primary)),
                         ),
                     ),
             )

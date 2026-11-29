@@ -20,8 +20,8 @@ impl Component for TerminalPage {
         let state = radio.read();
         let theme = use_theme();
         let theme = theme.read();
-        let selected = *theme.get_var::<Color>(ColorRole::Active.key());
-        let surface = *theme.get_var::<Color>(ColorRole::SurfaceTertiary.key());
+        let selected = theme.color(ColorRole::Active);
+        let surface = theme.color(ColorRole::SurfaceTertiary);
         let active = state.active_tab().and_then(|tab| {
             let panel_id = tab.active_panel;
             tab.panels.handle(panel_id).cloned().map(|handle| Panel {

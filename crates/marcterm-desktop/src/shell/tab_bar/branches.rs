@@ -43,7 +43,7 @@ impl Component for BranchRow {
                     .compact()
                     .enabled(!self.pending)
                     .color((120, 120, 130))
-                    .hover_background(*theme.read().get_var::<Color>(ColorRole::Active.key()))
+                    .hover_background(theme.read().color(ColorRole::Active))
                     .on_press(on_press)
                     .child(
                         rect()

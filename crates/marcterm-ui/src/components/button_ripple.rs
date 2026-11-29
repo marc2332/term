@@ -28,9 +28,7 @@ impl ComponentOwned for RoundedRippleButton {
 
     fn render(self) -> impl IntoElement {
         let mut press = use_state(|| None::<(u64, CursorPoint)>);
-        let accent = *use_theme()
-            .read()
-            .get_var::<Color>(ColorRole::Primary.key());
+        let theme = use_theme();
 
         let on_pointer_down = move |event: Event<PointerEventData>| {
             if event.is_primary() {
@@ -38,6 +36,8 @@ impl ComponentOwned for RoundedRippleButton {
                 press.set(Some((sequence, event.element_location())));
             }
         };
+
+        let accent = theme.read().color(ColorRole::Primary);
 
         self.0
             .on_pointer_down(on_pointer_down)
