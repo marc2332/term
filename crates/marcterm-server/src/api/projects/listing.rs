@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use marcterm_projects::{Worktree, list_worktrees};
+use marcterm_projects::Worktree;
 
 use crate::api::ApiError;
-use crate::github::GitHubRepository;
+use crate::api::projects::WorktreeCache;
 use crate::workspaces::SessionState;
 
 impl SessionState {
@@ -14,24 +14,13 @@ impl SessionState {
         skip_diffs: Vec<String>,
         skip_all: bool,
     ) -> Result<Vec<Worktree>, ApiError> {
-        let mut worktrees = list_worktrees(main, skip_diffs, skip_all)
-            .await
-            .map_err(ApiError::bad_request)?;
-
-        if let Some(main) = worktrees
-            .iter()
-            .find(|worktree| worktree.is_main)
-            .map(|worktree| worktree.path.clone())
-        {
-            let branches = worktrees
-                .iter()
-                .filter(|worktree| !worktree.is_main)
-                .filter_map(|worktree| worktree.branch.clone())
-                .collect::<Vec<_>>();
-            let result = GitHubRepository::fetch(&main, &branches).await;
-            self.pull_requests
-                .apply(&main, &mut worktrees, result)
-                .await;
+        self.ensure_running()?;
+        let main = WorktreeCache::key(main).await;
+        let mut worktrees = self.worktrees.read(main).await?;
+        for worktree in &mut worktrees {
+            if skip_all || skip_diffs.contains(&worktree.name) {
+                worktree.diff = None;
+            }
         }
 
         let awake = self.awake_worktrees(&worktrees).await?;

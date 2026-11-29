@@ -4,6 +4,74 @@ use marcterm_client::{Connection, StreamCommand, StreamEvent, normalize_endpoint
 use marcterm_server::api::{ServerState, router};
 use marcterm_server::auth::{Auth, random_id};
 
+#[tokio::test]
+async fn control_resends_worktree_interest_after_reconnecting() {
+    use std::collections::HashSet;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::extract::ws::{Message, WebSocketUpgrade};
+    use marcterm_protocol::CONTROL_PROTOCOL;
+    use serde_json::{Value, json};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (_, api_key) = marcterm_server::keys::ApiKeys::new(directory.path().to_path_buf())
+        .create("Worktree reconnect")
+        .unwrap();
+    let state = ServerState::new(Auth::new(directory.path().to_path_buf()), random_id());
+    let main = directory.path().join("repo");
+    let expected = json!({"type": "watch_worktrees", "projects": [main]});
+    let event = json!({"type": "worktrees_changed", "projects": [main]});
+    let connections = Arc::new(AtomicUsize::new(0));
+    let control = move |upgrade: WebSocketUpgrade| {
+        let expected = expected.clone();
+        let event = event.clone();
+        let index = connections.fetch_add(1, Ordering::Relaxed);
+        async move {
+            upgrade
+                .protocols([CONTROL_PROTOCOL])
+                .on_upgrade(move |mut socket| async move {
+                    let Some(Ok(Message::Text(command))) = socket.recv().await else {
+                        panic!("Missing worktree subscription");
+                    };
+                    assert_eq!(serde_json::from_str::<Value>(&command).unwrap(), expected);
+                    if index == 0 {
+                        socket.send(Message::Close(None)).await.unwrap();
+                    } else {
+                        socket
+                            .send(Message::Text(event.to_string().into()))
+                            .await
+                            .unwrap();
+                        while socket.recv().await.is_some() {}
+                    }
+                })
+        }
+    };
+    let application = axum::Router::new()
+        .route("/api/control", axum::routing::get(control))
+        .fallback_service(router(state));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, application).await.unwrap() });
+    let connection = Connection::connect(&endpoint, &api_key, None)
+        .await
+        .unwrap();
+    let control = connection.control().await;
+    let mut changes = control.subscribe();
+    control.watch_worktrees(HashSet::from([main.clone()]));
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        changes.wait_for(|state| {
+            state.connected && state.epoch == 2 && state.worktree_revisions.contains_key(&main)
+        }),
+    )
+    .await
+    .expect("client did not resubscribe on reconnect")
+    .unwrap();
+    control.close();
+    server.abort();
+}
+
 #[test]
 fn http_and_https_endpoints_are_allowed_without_embedded_credentials() {
     assert_eq!(

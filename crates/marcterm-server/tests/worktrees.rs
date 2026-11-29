@@ -1,15 +1,59 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
+use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream,
+    tungstenite::{Message, client::IntoClientRequest},
+};
 use tower::ServiceExt;
+
+use marcterm_protocol::CONTROL_PROTOCOL;
 
 use marcterm_server::api::{ServerState, router};
 use marcterm_server::auth::{Auth, random_id};
 use marcterm_server::keys::ApiKeys;
+
+struct ControlSocket(WebSocketStream<MaybeTlsStream<TcpStream>>);
+
+impl ControlSocket {
+    async fn watch(&mut self, main: &Path) {
+        let command = json!({"type": "watch_worktrees", "projects": [main]});
+        self.0
+            .send(Message::Text(command.to_string().into()))
+            .await
+            .unwrap();
+    }
+
+    async fn changes(&mut self) -> Vec<PathBuf> {
+        loop {
+            match self.0.next().await.unwrap().unwrap() {
+                Message::Text(text) => {
+                    let event: Value = serde_json::from_str(&text).unwrap();
+                    if event["type"] == "worktrees_changed" {
+                        return serde_json::from_value(event["projects"].clone()).unwrap();
+                    }
+                    assert_ne!(event["type"], "error", "{event}");
+                }
+                Message::Ping(bytes) => self.0.send(Message::Pong(bytes)).await.unwrap(),
+                message => panic!("Unexpected control frame: {message:?}"),
+            }
+        }
+    }
+
+    async fn expect_change(&mut self, main: &Path) {
+        let changed = tokio::time::timeout(Duration::from_secs(5), self.changes())
+            .await
+            .unwrap();
+        assert_eq!(changed, [main]);
+    }
+}
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -65,6 +109,29 @@ impl Fixture {
         assert_eq!(status, StatusCode::CREATED);
         fixture.workspace = workspace["id"].as_str().unwrap().to_string();
         fixture
+    }
+
+    async fn serve(&self) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/api/control", listener.local_addr().unwrap());
+        let application = self.application.clone();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, application).await.unwrap();
+        });
+        (url, task)
+    }
+
+    async fn control(&self, url: &str) -> ControlSocket {
+        let mut request = url.into_client_request().unwrap();
+        let headers = request.headers_mut();
+        headers.insert(
+            "authorization",
+            format!("Bearer {}", self.token).parse().unwrap(),
+        );
+        headers.insert("x-marcterm-session", self.workspace.parse().unwrap());
+        headers.insert("sec-websocket-protocol", CONTROL_PROTOCOL.parse().unwrap());
+        let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        ControlSocket(socket)
     }
 
     fn git(path: &Path, arguments: &[&str]) -> String {
@@ -125,6 +192,19 @@ async fn archive_requires_confirmation_preserves_branches_and_supports_recreatio
     let clean = fixture.worktree("clean");
     let dirty = fixture.worktree("dirty");
     std::fs::write(dirty.join("unfinished.txt"), "keep me").unwrap();
+    let listing = json!({"main": fixture.main, "skip_all": true});
+    let (status, initial) = fixture
+        .call("/api/projects/worktrees", listing.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        initial
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tree| tree["path"] == json!(dirty))
+    );
+
     let mut request = json!({"main": fixture.main, "worktrees": [clean, dirty]});
     let (status, result) = fixture.call("/api/projects/archive", request.clone()).await;
     assert_eq!(status, StatusCode::OK);
@@ -156,6 +236,13 @@ async fn archive_requires_confirmation_preserves_branches_and_supports_recreatio
     );
     assert!(!clean.exists());
     assert!(!dirty.exists());
+    let (status, archived) = fixture
+        .call("/api/projects/worktrees", listing.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(archived.as_array().unwrap().len(), 1);
+    assert_eq!(archived[0]["path"], json!(fixture.main));
+
     let (status, branches) = fixture
         .call("/api/projects/branches", json!({"main": fixture.main}))
         .await;
@@ -176,6 +263,9 @@ async fn archive_requires_confirmation_preserves_branches_and_supports_recreatio
     assert_eq!(status, StatusCode::OK);
     assert_eq!(restored, json!(dirty));
     assert!(dirty.exists());
+    let (status, recreated) = fixture.call("/api/projects/worktrees", listing).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(recreated[1]["path"], restored);
     assert_eq!(
         Fixture::git(&dirty, &["branch", "--show-current"]).trim(),
         "dirty"
@@ -190,6 +280,125 @@ async fn archive_requires_confirmation_preserves_branches_and_supports_recreatio
 }
 
 #[tokio::test]
+async fn first_listing_discovers_worktrees_then_clients_share_background_diffs() {
+    let mut fixture = Fixture::new().await;
+    let topic = fixture.worktree("topic");
+    std::fs::write(topic.join("change.txt"), "first line\n").unwrap();
+    let request = json!({"main": fixture.main});
+
+    let (status, first) = fixture
+        .call("/api/projects/worktrees", request.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first[1]["path"], json!(topic));
+    assert!(first[1]["diff"].is_null());
+
+    let (url, server) = fixture.serve().await;
+    let mut subscriber = fixture.control(&url).await;
+    subscriber.watch(&fixture.main).await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            assert_eq!(subscriber.changes().await, [fixture.main.clone()]);
+            let (status, listing) = fixture
+                .call("/api/projects/worktrees", request.clone())
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            if listing[1]["diff"] == json!({"added": 1, "removed": 0}) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("background diff refresh did not notify the subscriber");
+
+    let (_, workspace) = fixture
+        .call("/api/workspaces", json!({"name": "Second client"}))
+        .await;
+    fixture.workspace = workspace["id"].as_str().unwrap().to_string();
+    std::fs::write(topic.join("change.txt"), "first line\nsecond line\n").unwrap();
+    let (status, shared) = fixture.call("/api/projects/worktrees", request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(shared[1]["diff"], json!({"added": 1, "removed": 0}));
+
+    let (status, filtered) = fixture
+        .call(
+            "/api/projects/worktrees",
+            json!({"main": fixture.main, "skip_diffs": ["topic"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!filtered[0]["diff"].is_null());
+    assert!(filtered[1]["diff"].is_null());
+    fixture.state.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn worktree_mutations_notify_only_current_subscribers() {
+    let fixture = Fixture::new().await;
+    let other = fixture.directory.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    Fixture::git(&other, &["init", "-q", "-b", "main"]);
+    Fixture::git(&fixture.main, &["branch", "topic"]);
+    let (url, server) = fixture.serve().await;
+    let mut subscribed = fixture.control(&url).await;
+    let mut switched = fixture.control(&url).await;
+    for socket in [&mut subscribed, &mut switched] {
+        socket.watch(&fixture.main).await;
+        socket.expect_change(&fixture.main).await;
+    }
+    switched.watch(&other).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while switched.changes().await != [other.clone()] {}
+    })
+    .await
+    .expect("subscription did not switch repositories");
+
+    let (status, created) = fixture
+        .call(
+            "/api/projects/create-worktree",
+            json!({"main": fixture.main, "branch": "topic"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let listing_request = json!({"main": fixture.main, "skip_all": true});
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            assert_eq!(subscribed.changes().await, [fixture.main.clone()]);
+            let (status, listing) = fixture
+                .call("/api/projects/worktrees", listing_request.clone())
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            if listing
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tree| tree["path"] == created)
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("creation did not notify the subscriber");
+    let result: Result<(), _> = tokio::time::timeout(Duration::from_millis(200), async {
+        loop {
+            let projects = switched.changes().await;
+            assert!(!projects.contains(&fixture.main));
+        }
+    })
+    .await;
+    assert!(result.is_err());
+
+    subscribed.0.close(None).await.unwrap();
+    let mut reconnected = fixture.control(&url).await;
+    reconnected.watch(&fixture.main).await;
+    reconnected.expect_change(&fixture.main).await;
+    fixture.state.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
 async fn every_listing_sorts_using_only_the_selected_workspaces_awake_worktrees() {
     let mut fixture = Fixture::new().await;
     let sleeping = fixture.worktree("a-sleeping");
@@ -201,15 +410,13 @@ async fn every_listing_sorts_using_only_the_selected_workspaces_awake_worktrees(
         .call("/api/projects/worktrees", request.clone())
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        initial
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|worktree| worktree["path"].clone())
-            .collect::<Vec<_>>(),
-        vec![json!(fixture.main), json!(sleeping), json!(awake)]
-    );
+    let assert_sleeping_order = |listing: &Value| {
+        assert_eq!(listing.as_array().unwrap().len(), 3);
+        assert_eq!(listing[0]["path"], json!(fixture.main));
+        assert_eq!(listing[1]["path"], json!(sleeping));
+        assert_eq!(listing[2]["path"], json!(awake));
+    };
+    assert_sleeping_order(&initial);
 
     let (status, terminal) = fixture
         .call(
@@ -242,7 +449,7 @@ async fn every_listing_sorts_using_only_the_selected_workspaces_awake_worktrees(
         .call("/api/projects/worktrees", request.clone())
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(other_order, initial);
+    assert_sleeping_order(&other_order);
 
     fixture.workspace = first_workspace;
     let response = fixture
@@ -261,8 +468,9 @@ async fn every_listing_sorts_using_only_the_selected_workspaces_awake_worktrees(
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    let (_, sleeping_again) = fixture.call("/api/projects/worktrees", request).await;
-    assert_eq!(sleeping_again, initial);
+    let (status, sleeping_again) = fixture.call("/api/projects/worktrees", request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_sleeping_order(&sleeping_again);
     fixture.state.shutdown().await;
 }
 

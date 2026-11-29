@@ -105,11 +105,7 @@ pub(crate) fn project_menu(mut radio: AppRadio, id: ProjectId) -> Menu {
     };
 
     let on_refresh = move || {
-        AppAction::RefreshWorktrees {
-            project: id,
-            forced: true,
-        }
-        .dispatch(radio);
+        AppAction::RefreshWorktrees { project: id }.dispatch(radio);
     };
 
     Menu::new()

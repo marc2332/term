@@ -65,9 +65,9 @@ impl AppState {
         Ok(())
     }
 
-    pub fn refresh_worktrees(mut station: AppStation, project_id: ProjectId, forced: bool) {
+    pub fn refresh_worktrees(mut station: AppStation, project_id: ProjectId) {
         spawn_in_window(async move {
-            if let Err(error) = Self::load_worktrees(station, project_id, forced).await {
+            if let Err(error) = Self::load_worktrees(station, project_id).await {
                 station.write_channel(AppChannel::Tabs).notice = Some(error);
             }
         });
@@ -76,19 +76,14 @@ impl AppState {
     pub(crate) async fn load_worktrees(
         mut station: AppStation,
         project_id: ProjectId,
-        forced: bool,
     ) -> Result<(), String> {
-        let (main, skip_all, generation) = {
+        let (main, generation) = {
             let mut state = station.write_channel(AppChannel::Tabs);
             let Some(project) = state.project_mut(project_id) else {
                 return Ok(());
             };
             project.refresh_generation = project.refresh_generation.wrapping_add(1);
-            (
-                project.main.clone(),
-                project.collapsed && !forced,
-                project.refresh_generation,
-            )
+            (project.main.clone(), project.refresh_generation)
         };
 
         let connection = station
@@ -98,7 +93,7 @@ impl AppState {
             .map(|backend| backend.connection.clone())
             .ok_or("A server connection is required")?;
         Self::refresh_branches(station, project_id);
-        let result = connection.worktrees(main, Vec::new(), skip_all).await;
+        let result = connection.worktrees(main, Vec::new(), false).await;
 
         if !station
             .peek()

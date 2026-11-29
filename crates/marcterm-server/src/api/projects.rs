@@ -1,3 +1,4 @@
+mod cache;
 mod listing;
 mod worktree_management;
 use std::path::PathBuf;
@@ -7,6 +8,7 @@ use marcterm_projects::{ProjectInfo, Worktree, detect_project as detect};
 use serde::Deserialize;
 use serde_json::Value;
 
+pub(crate) use crate::api::projects::cache::{WorktreeCache, WorktreeSubscription};
 use crate::api::{ApiError, ServerState};
 use crate::workspaces::SessionState;
 

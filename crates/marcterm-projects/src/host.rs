@@ -76,37 +76,15 @@ pub async fn list_worktrees(
     })
     .await?;
 
-    let diff_requests: Vec<_> = worktrees
-        .iter()
-        .map(|worktree| {
-            let wanted = !(skip_all_diffs || skip_diffs.contains(&worktree.name));
-            (worktree.path.clone(), wanted)
-        })
-        .collect();
-    tracing::info!(
-        worktrees = worktrees.len(),
-        requested_diffs = diff_requests.iter().filter(|(_, wanted)| *wanted).count(),
-        "Worktree diff batch started"
-    );
-    let diffs: Vec<Option<DiffStats>> = stream::iter(diff_requests)
-        .map(|(path, wanted)| async move {
-            if wanted {
-                Some(unblock(move || diff_stats(&path)).await)
-            } else {
-                None
-            }
-        })
-        .buffered(4)
-        .collect()
-        .await;
-
-    for (worktree, diff) in worktrees.iter_mut().zip(diffs) {
-        worktree.diff = diff;
+    for worktree in &mut worktrees {
         worktree.last_commit = worktree
             .branch
             .as_ref()
             .and_then(|branch| commit_times.get(branch))
             .copied();
+    }
+    if !skip_all_diffs {
+        Worktree::refresh_diffs(&mut worktrees, &skip_diffs).await;
     }
     tracing::info!(
         worktrees = worktrees.len(),
@@ -114,6 +92,34 @@ pub async fn list_worktrees(
         "Worktree refresh finished"
     );
     Ok(worktrees)
+}
+
+impl Worktree {
+    pub async fn refresh_diffs(worktrees: &mut [Self], skip_diffs: &[String]) {
+        let diff_requests: Vec<_> = worktrees
+            .iter()
+            .map(|worktree| (!skip_diffs.contains(&worktree.name)).then(|| worktree.path.clone()))
+            .collect();
+        tracing::info!(
+            worktrees = worktrees.len(),
+            requested_diffs = diff_requests.iter().flatten().count(),
+            "Worktree diff batch started"
+        );
+        let diffs: Vec<Option<DiffStats>> = stream::iter(diff_requests)
+            .map(|path| async move {
+                match path {
+                    Some(path) => Some(unblock(move || diff_stats(&path)).await),
+                    None => None,
+                }
+            })
+            .buffered(4)
+            .collect()
+            .await;
+
+        for (worktree, diff) in worktrees.iter_mut().zip(diffs) {
+            worktree.diff = diff;
+        }
+    }
 }
 
 /// Committer time of every local branch's tip.

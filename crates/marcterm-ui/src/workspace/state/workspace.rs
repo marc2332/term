@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -59,8 +60,11 @@ impl WorkspaceClient {
         let worker_backend = backend.clone();
         let task = spawn_in_window(async move {
             let control = worker_backend.connection.control().await;
+            station.peek().sync_worktree_interests();
             let mut messages = control.subscribe();
             let mut previous = None;
+            let mut worktree_epoch = None;
+            let mut worktree_revisions = HashMap::new();
 
             loop {
                 let state = messages.borrow_and_update().clone();
@@ -78,6 +82,31 @@ impl WorkspaceClient {
                     }
                 }
 
+                if state.connected {
+                    if worktree_epoch != Some(state.epoch) {
+                        worktree_epoch = Some(state.epoch);
+                        worktree_revisions.clear();
+                    }
+                    let projects = station
+                        .peek()
+                        .projects
+                        .iter()
+                        .filter(|project| {
+                            state
+                                .worktree_revisions
+                                .get(&project.main)
+                                .is_some_and(|revision| {
+                                    worktree_revisions.get(&project.main) != Some(revision)
+                                })
+                        })
+                        .map(|project| project.id)
+                        .collect::<Vec<_>>();
+                    worktree_revisions = state.worktree_revisions;
+                    for project in projects {
+                        AppState::refresh_worktrees(station, project);
+                    }
+                }
+
                 if messages.changed().await.is_err() {
                     break;
                 }
@@ -88,6 +117,17 @@ impl WorkspaceClient {
 }
 
 impl AppState {
+    pub(crate) fn sync_worktree_interests(&self) {
+        if let Some(backend) = &self.backend {
+            backend.connection.watch_worktrees(
+                self.projects
+                    .iter()
+                    .map(|project| project.main.clone())
+                    .collect(),
+            );
+        }
+    }
+
     /// Loads missing project metadata and applies a confirmed server workspace response.
     pub(crate) async fn apply_workspace_response(
         radio: &mut Radio<Self, AppChannel>,

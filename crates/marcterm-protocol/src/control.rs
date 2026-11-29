@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+
 use crate::WorkspaceCommand;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -6,6 +9,7 @@ pub const CONTROL_PROTOCOL: &str = "marcterm.control.v1";
 pub const MAX_INPUT_BYTES: usize = 4096;
 pub const MAX_CONTROL_MESSAGE: usize = 1024 * 1024;
 pub const MAX_ATTACHMENTS: usize = 64;
+pub const MAX_WORKTREE_SUBSCRIPTIONS: usize = 64;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct LayoutDocument {
@@ -48,6 +52,9 @@ pub enum ControlCommand {
         request_id: u64,
         command: WorkspaceCommand,
     },
+    WatchWorktrees {
+        projects: HashSet<PathBuf>,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -70,6 +77,9 @@ pub enum ControlEvent {
     },
     Layout {
         document: LayoutDocument,
+    },
+    WorktreesChanged {
+        projects: Vec<PathBuf>,
     },
     WorkspaceResult {
         request_id: u64,

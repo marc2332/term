@@ -4,6 +4,7 @@ pub use control::{ControlHandle, ControlState, WorkspaceResponse};
 
 mod transport;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -324,6 +325,12 @@ impl Connection {
             })
             .await
             .clone()
+    }
+
+    pub fn watch_worktrees(&self, projects: HashSet<PathBuf>) {
+        if let Some(control) = self.0.control.get() {
+            control.watch_worktrees(projects);
+        }
     }
 
     pub async fn workspace_sessions(&self) -> Result<Vec<WorkspaceSessionInfo>, RequestError> {

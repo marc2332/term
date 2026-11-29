@@ -7,6 +7,7 @@ use axum::routing::post;
 use freya::prelude::*;
 use freya_testing::prelude::*;
 use futures::executor::block_on;
+use marcterm_client::Connection;
 use marcterm_desktop::shell::DesktopShell;
 use marcterm_projects::{DiffStats, ProjectInfo, PullRequestInfo, PullRequestStatus, Worktree};
 use marcterm_secrets::Secrets;
@@ -21,6 +22,7 @@ struct ArchiveFixture {
     task: tokio::task::JoinHandle<()>,
     directory: tempfile::TempDir,
     profile_path: PathBuf,
+    endpoint: String,
     api_key: String,
 }
 
@@ -181,7 +183,7 @@ impl ArchiveFixture {
             &[DeviceProfile {
                 id: server_id,
                 name: "Archive server".into(),
-                endpoint,
+                endpoint: endpoint.clone(),
             }],
         ))
         .unwrap();
@@ -191,6 +193,7 @@ impl ArchiveFixture {
             task,
             directory,
             profile_path,
+            endpoint,
             api_key,
         }
     }
@@ -485,6 +488,26 @@ fn sidebar_add_project_button_and_settings_show_connected_server_plugins() {
         sidebar.0.poll_n(Duration::from_millis(16), 20);
         assert!(!sidebar.label_exists("Copy config path"));
     }
+}
+
+#[test]
+fn sidebar_removes_a_worktree_archived_by_another_client() {
+    let fixture = ArchiveFixture::new();
+    let _runtime_guard = fixture.runtime.enter();
+    let mut sidebar = fixture.launch();
+    assert!(sidebar.paragraph_exists("six"));
+    let root = fixture.directory.path().join("project");
+    fixture.runtime.block_on(async {
+        let other = Connection::connect(&fixture.endpoint, &fixture.api_key, None)
+            .await
+            .unwrap();
+        other
+            .archive_worktrees(&root.join("main"), &[root.join("six")], false, false)
+            .await
+            .unwrap();
+    });
+    sidebar.wait_for(|sidebar| !sidebar.paragraph_exists("six"));
+    assert!(sidebar.paragraph_exists("three"));
 }
 
 #[test]

@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use futures::{SinkExt, StreamExt};
@@ -22,6 +23,7 @@ impl ControlTransport {
         commands: async_channel::Receiver<Outbound>,
         state: watch::Sender<ControlState>,
         mut stopped: watch::Receiver<bool>,
+        mut desired_worktrees: watch::Receiver<HashSet<PathBuf>>,
     ) {
         let mut delay = 1;
         loop {
@@ -96,6 +98,8 @@ impl ControlTransport {
                 state.connected = true;
                 state.epoch = epoch;
                 state.layout = None;
+                state.worktree_revisions.clear();
+                state.worktree_revision = 0;
                 state.error = None;
                 state.terminals.clear();
                 state.attached.clear();
@@ -123,6 +127,10 @@ impl ControlTransport {
                 }
             };
             let reader = async {
+                let mut projects = desired_worktrees.borrow_and_update().clone();
+                if !projects.is_empty() {
+                    Self::queue_worktree_interests(projects.clone(), &output)?;
+                }
                 let mut last_received = Instant::now();
                 let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
                 loop {
@@ -132,11 +140,33 @@ impl ControlTransport {
                             match message {
                                 Some(Ok(Message::Text(text))) => {
                                     let event = serde_json::from_str::<ControlEvent>(&text).map_err(|_| ())?;
-                                    Self::receive(event, &state, &mut pending, &protocol)?;
+                                    if let ControlEvent::WorktreesChanged { projects: changed } = event {
+                                        state.send_modify(|state| {
+                                            state.worktree_revision += 1;
+                                            for main in changed.into_iter().filter(|main| projects.contains(main)) {
+                                                state.worktree_revisions.insert(main, state.worktree_revision);
+                                            }
+                                        });
+                                    } else {
+                                        Self::receive(event, &state, &mut pending, &protocol)?;
+                                    }
                                 }
                                 Some(Ok(Message::Ping(bytes))) => protocol.try_send(Message::Pong(bytes)).map_err(|_| ())?,
                                 Some(Ok(Message::Pong(_))) => {},
                                 _ => return Err::<(), ()>(()),
+                            }
+                        }
+                        updated = desired_worktrees.changed() => {
+                            updated.map_err(|_| ())?;
+                            let desired = desired_worktrees.borrow_and_update().clone();
+                            if projects != desired {
+                                state.send_if_modified(|state| {
+                                    let count = state.worktree_revisions.len();
+                                    state.worktree_revisions.retain(|main, _| desired.contains(main));
+                                    count != state.worktree_revisions.len()
+                                });
+                                Self::queue_worktree_interests(desired.clone(), &output)?;
+                                projects = desired;
                             }
                         }
                         outbound = commands.recv() => {
@@ -185,6 +215,18 @@ impl ControlTransport {
             tokio::select! { _ = stopped.changed() => return, _ = tokio::time::sleep(Duration::from_secs(delay)) => {} }
             delay = (delay * 2).min(10);
         }
+    }
+
+    fn queue_worktree_interests(
+        projects: HashSet<PathBuf>,
+        output: &async_channel::Sender<Message>,
+    ) -> Result<(), ()> {
+        let text =
+            serde_json::to_string(&ControlCommand::WatchWorktrees { projects }).map_err(|_| ())?;
+        if text.len() > MAX_CONTROL_MESSAGE {
+            return Err(());
+        }
+        output.try_send(Message::Text(text.into())).map_err(|_| ())
     }
 
     fn receive(

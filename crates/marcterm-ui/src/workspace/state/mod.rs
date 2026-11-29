@@ -551,6 +551,7 @@ impl AppState {
     pub fn remove_project(&mut self, id: ProjectId) {
         self.retain_tabs(|t| t.project != Some(id));
         self.projects.retain(|p| p.id != id);
+        self.sync_worktree_interests();
     }
 
     /// Drop every tab failing `keep`, preserving the active tab when it survives.
@@ -1064,6 +1065,7 @@ impl AppState {
             let mut state = station.write_channel(AppChannel::Tabs);
             state.workspace_open = true;
             let id = state.add_project(info);
+            state.sync_worktree_interests();
             let tab = state
                 .tabs
                 .iter()
@@ -1077,7 +1079,7 @@ impl AppState {
                 .switch_to_tab(tab_id),
             None => Self::create_tab(station, Some(project_id), Some(main), None),
         }
-        Self::refresh_worktrees(station, project_id, false);
+        Self::refresh_worktrees(station, project_id);
     }
 
     fn shared_panels(
@@ -1132,20 +1134,18 @@ impl AppState {
         projects: Vec<ProjectInfo>,
     ) -> Result<(), String> {
         let backend = radio.read().backend.clone().ok_or("No server connection")?;
-        let added_projects = {
+        {
             let mut state = radio.write_silently();
-            let mut added = Vec::new();
             for project in projects {
                 if !state
                     .projects
                     .iter()
                     .any(|existing| existing.root == project.root)
                 {
-                    added.push(state.add_project(project));
+                    state.add_project(project);
                 }
             }
-            added
-        };
+        }
         let (tabs, previous_active) = {
             let state = radio.read();
             let previous_active = state.active_tab().map(|tab| (tab.id, tab.active_panel));
@@ -1241,8 +1241,18 @@ impl AppState {
             tabs.extend(pending);
             (tabs, previous_active)
         };
-        {
+        let projects_to_resort = {
             let mut state = radio.write_silently();
+            let terminals = |tabs: &[Tab]| {
+                let mut terminals = HashSet::new();
+                for tab in tabs {
+                    tab.panels.visit_leaves(&mut |_, _, handle| {
+                        terminals.insert(handle.id());
+                    });
+                }
+                terminals
+            };
+            let terminals_changed = terminals(&state.tabs) != terminals(&tabs);
             state.active_tab = previous_active
                 .and_then(|(id, _)| tabs.iter().position(|tab| tab.id == id))
                 .unwrap_or_else(|| state.active_tab.min(tabs.len().saturating_sub(1)));
@@ -1260,9 +1270,16 @@ impl AppState {
                     .iter()
                     .position(|saved| saved.root == project.root)
             });
-        }
-        for project_id in added_projects {
-            Self::refresh_worktrees(station, project_id, false);
+            state.sync_worktree_interests();
+            state
+                .projects
+                .iter()
+                .filter(|project| terminals_changed && project.refresh_generation != 0)
+                .map(|project| project.id)
+                .collect::<Vec<_>>()
+        };
+        for project_id in projects_to_resort {
+            Self::refresh_worktrees(station, project_id);
         }
         Ok(())
     }

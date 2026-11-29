@@ -1,6 +1,7 @@
 mod transport;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -21,6 +22,8 @@ pub struct ControlState {
     pub epoch: u64,
     pub layout: Option<LayoutDocument>,
     pub error: Option<String>,
+    pub worktree_revisions: HashMap<PathBuf, u64>,
+    worktree_revision: u64,
     pub(crate) terminals: HashMap<String, Result<Option<u64>, String>>,
     pub(crate) attached: HashSet<String>,
 }
@@ -39,6 +42,7 @@ struct ControlInner {
     state: watch::Receiver<ControlState>,
     next_request: AtomicU64,
     stop: watch::Sender<bool>,
+    worktrees: watch::Sender<HashSet<PathBuf>>,
 }
 
 pub(super) struct Outbound {
@@ -56,6 +60,7 @@ impl ControlHandle {
         let (commands, receiver) = async_channel::bounded(128);
         let (state, changes) = watch::channel(ControlState::default());
         let (stop, stopped) = watch::channel(false);
+        let (worktrees, desired_worktrees) = watch::channel(HashSet::new());
         tokio::spawn(ControlTransport::run(
             endpoint,
             token,
@@ -63,18 +68,30 @@ impl ControlHandle {
             receiver,
             state,
             stopped,
+            desired_worktrees,
         ));
         Self(Arc::new(ControlInner {
             commands,
             state: changes,
             next_request: AtomicU64::new(1),
             stop,
+            worktrees,
         }))
     }
 
     pub fn close(&self) {
         self.0.stop.send_replace(true);
         self.0.commands.close();
+    }
+
+    pub fn watch_worktrees(&self, projects: HashSet<PathBuf>) {
+        self.0.worktrees.send_if_modified(|current| {
+            if *current == projects {
+                return false;
+            }
+            *current = projects;
+            true
+        });
     }
 
     pub fn subscribe(&self) -> watch::Receiver<ControlState> {

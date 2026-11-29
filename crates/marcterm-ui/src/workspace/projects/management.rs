@@ -77,12 +77,12 @@ impl AppState {
                 });
             }
             Err(error) => {
-                Self::refresh_worktrees(station, project, true);
+                Self::refresh_worktrees(station, project);
                 return Err(error);
             }
         }
 
-        Self::refresh_worktrees(station, project, true);
+        Self::refresh_worktrees(station, project);
         Ok(())
     }
 
@@ -134,7 +134,7 @@ impl AppState {
             }
         }
 
-        Self::refresh_worktrees(station, project, true);
+        Self::refresh_worktrees(station, project);
         let tab = radio
             .read()
             .tab_for_worktree(project, &path)

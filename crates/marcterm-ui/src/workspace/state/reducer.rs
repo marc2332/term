@@ -36,9 +36,7 @@ pub enum AppAction {
     },
     RefreshWorktrees {
         project: ProjectId,
-        forced: bool,
     },
-    RefreshAllWorktrees,
     ToggleWorktreeFiltering {
         project: ProjectId,
     },
@@ -269,24 +267,8 @@ impl DataAsyncReducer for AppState {
                     Self::refresh_branches(client.station, project);
                     Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
-                AppAction::RefreshWorktrees { project, forced } => {
-                    Self::load_worktrees(client.station, project, forced).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
-                }
-                AppAction::RefreshAllWorktrees => {
-                    let projects: Vec<_> = radio
-                        .read()
-                        .projects
-                        .iter()
-                        .map(|project| project.id)
-                        .collect();
-                    for project in projects {
-                        if let Err(error) =
-                            Self::load_worktrees(client.station, project, false).await
-                        {
-                            radio.write_silently().notice = Some(error);
-                        }
-                    }
+                AppAction::RefreshWorktrees { project } => {
+                    Self::load_worktrees(client.station, project).await?;
                     Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::RegisterTab { project, tab } => {

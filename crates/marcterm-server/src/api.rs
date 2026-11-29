@@ -12,6 +12,7 @@ use axum::{Json, Router};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::sync::{Mutex, Semaphore};
 
+use crate::api::projects::WorktreeCache;
 use crate::auth::Auth;
 use crate::control::{self, AttachmentRegistry};
 use crate::github::PullRequestCache;
@@ -57,6 +58,7 @@ pub struct ServerStateInner {
     streams: Arc<Semaphore>,
     pub(crate) workspace_sessions: Arc<Mutex<HashMap<String, WorkspaceSession>>>,
     pub(crate) pull_requests: Arc<PullRequestCache>,
+    pub(crate) worktrees: Arc<WorktreeCache>,
     pub(crate) attachments: Arc<AttachmentRegistry>,
     pub(crate) controls: Arc<Semaphore>,
 }
@@ -78,6 +80,7 @@ impl ServerState {
                 streams: Arc::new(Semaphore::new(MAX_STREAMS)),
                 workspace_sessions: Arc::default(),
                 pull_requests: Arc::default(),
+                worktrees: Arc::default(),
                 attachments: Arc::default(),
                 controls: Arc::new(Semaphore::new(64)),
             }),
@@ -151,6 +154,7 @@ impl ServerState {
 
     pub async fn shutdown(&self) {
         self.stopping.store(true, Ordering::Release);
+        self.worktrees.stop();
         let _creation = self.session_creation.lock().await;
         self.plugins.shutdown().await;
         for session in self.all_terminals().await {

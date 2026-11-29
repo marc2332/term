@@ -1,6 +1,7 @@
 mod attachment;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,11 +15,12 @@ use axum::{
 use futures::{SinkExt, StreamExt};
 use marcterm_protocol::{
     CONTROL_PROTOCOL, ControlCommand, ControlError, ControlEvent, MAX_ATTACHMENTS,
-    MAX_CONTROL_MESSAGE, MAX_INPUT_BYTES,
+    MAX_CONTROL_MESSAGE, MAX_INPUT_BYTES, MAX_WORKTREE_SUBSCRIPTIONS,
 };
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+use crate::api::projects::WorktreeSubscription;
 use crate::api::{ApiError, ServerState, bearer};
 use crate::control::attachment::TerminalWork;
 use crate::workspace::SharedLayout;
@@ -84,6 +86,8 @@ impl ControlConnection {
         let (events, replies) = async_channel::bounded::<ControlEvent>(128);
         let (protocol, pongs) = async_channel::bounded(8);
         let (layout_commands, updates) = async_channel::bounded(8);
+        let (worktree_interests, mut desired_worktrees) = watch::channel(HashSet::<PathBuf>::new());
+        let mut worktree_changes = self.state.worktrees.changes();
         let mut layouts = self.state.layout_changes.subscribe();
         let initial = layouts.borrow_and_update().document();
         let state = self.state.clone();
@@ -100,6 +104,7 @@ impl ControlConnection {
             .map_err(|_| ())?
             .map_err(|_| ())?;
             let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
+            let mut worktrees = HashMap::<PathBuf, WorktreeSubscription>::new();
             loop {
                 let message = tokio::select! {
                     biased;
@@ -109,6 +114,32 @@ impl ControlConnection {
                         changed.map_err(|_| ())?;
                         let document = layouts.borrow_and_update().document();
                         Message::Text(serde_json::to_string(&ControlEvent::Layout { document }).map_err(|_| ())?.into())
+                    }
+                    changed = desired_worktrees.changed() => {
+                        changed.map_err(|_| ())?;
+                        let desired = desired_worktrees.borrow_and_update().clone();
+                        worktrees.retain(|main, _| desired.contains(main));
+                        let mut projects = Vec::new();
+                        for main in desired {
+                            if worktrees.contains_key(&main) {
+                                continue;
+                            }
+                            let subscription = state.worktrees.subscribe(main.clone(), &state.pull_requests).await;
+                            worktrees.insert(main.clone(), subscription);
+                            projects.push(main);
+                        }
+                        if projects.is_empty() { continue; }
+                        let event = ControlEvent::WorktreesChanged { projects };
+                        Message::Text(serde_json::to_string(&event).map_err(|_| ())?.into())
+                    }
+                    changed = worktree_changes.changed() => {
+                        changed.map_err(|_| ())?;
+                        let projects: Vec<_> = worktrees.iter_mut()
+                            .filter_map(|(main, subscription)| subscription.take_change().then(|| main.clone()))
+                            .collect();
+                        if projects.is_empty() { continue; }
+                        let event = ControlEvent::WorktreesChanged { projects };
+                        Message::Text(serde_json::to_string(&event).map_err(|_| ())?.into())
                     }
                     _ = heartbeat.tick() => {
                         if last_received.borrow().elapsed() > Duration::from_secs(60) || !state.auth.valid(&token).await { return Err::<(), ()>(()); }
@@ -157,16 +188,31 @@ impl ControlConnection {
                         }
                         let command =
                             serde_json::from_str::<ControlCommand>(&text).map_err(|_| ())?;
-                        if let ControlCommand::Workspace {
-                            request_id,
-                            command,
-                        } = command
-                        {
-                            if layout_commands.try_send((request_id, command)).is_err() {
-                                return Err(());
+                        match command {
+                            ControlCommand::Workspace {
+                                request_id,
+                                command,
+                            } => {
+                                layout_commands
+                                    .try_send((request_id, command))
+                                    .map_err(|_| ())?;
                             }
-                        } else {
-                            self.handle(command, &events).await?;
+                            ControlCommand::WatchWorktrees { projects } => {
+                                if projects.len() > MAX_WORKTREE_SUBSCRIPTIONS
+                                    || projects.iter().any(|main| !main.is_absolute())
+                                {
+                                    Self::error(
+                                        &events,
+                                        None,
+                                        None,
+                                        ControlError::InvalidRequest,
+                                        "Invalid worktree subscriptions",
+                                    )?;
+                                } else {
+                                    worktree_interests.send_replace(projects);
+                                }
+                            }
+                            command => self.handle(command, &events).await?,
                         }
                     }
                     Message::Ping(bytes) => {
@@ -307,7 +353,9 @@ impl ControlConnection {
                 session_id,
                 attachment_id,
             } => (session_id, attachment_id, None, None, Some(request_id)),
-            ControlCommand::Workspace { .. } => return Err(()),
+            ControlCommand::Workspace { .. } | ControlCommand::WatchWorktrees { .. } => {
+                return Err(());
+            }
         };
         let Some(attachment) = self.attachments.get(&attachment_id).filter(|attachment| {
             attachment.session.id == session_id && !*attachment.stopped.borrow()

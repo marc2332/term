@@ -291,16 +291,10 @@ impl WorkspaceContext {
         let backend = self.backend.clone();
         let mut station = self.station;
         let task = spawn_in_window(async move {
-            let mut ticks = 0;
             loop {
                 async_io::Timer::after(Duration::from_secs(3)).await;
                 if let Some(error) = backend.error() {
                     station.write_channel(AppChannel::Tabs).notice = Some(error);
-                }
-                ticks += 1;
-                if ticks == 10 {
-                    backend.dispatch(AppAction::RefreshAllWorktrees);
-                    ticks = 0;
                 }
             }
         });
