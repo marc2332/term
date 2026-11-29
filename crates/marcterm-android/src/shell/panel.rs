@@ -17,6 +17,12 @@ pub(super) struct Panel {
     pub font_family: Option<String>,
 }
 
+impl Panel {
+    fn allows_focus(phase: Option<&RemotePhase>) -> bool {
+        phase.is_none_or(|phase| matches!(phase, RemotePhase::Ready | RemotePhase::Exited))
+    }
+}
+
 impl ComponentOwned for Panel {
     fn render(self) -> impl IntoElement {
         let Self {
@@ -26,8 +32,20 @@ impl ComponentOwned for Panel {
             font_size,
             font_family,
         } = self;
+
         let mut radio = use_radio(AppChannel::Tabs);
         let keyboard = use_hook(KeyboardControl::get);
+        let terminal_id = use_reactive(&handle.id());
+        TerminalSurface::use_track_focus(handle.clone(), panel_id);
+        TerminalSurface::use_restore_focus(radio, tab_id, panel_id, move || {
+            let id = *terminal_id.read();
+            radio
+                .read()
+                .backend
+                .as_ref()
+                .is_none_or(|backend| Self::allows_focus(backend.phases.read().get(&id)))
+        });
+
         let id = handle.id();
         let state = radio.read();
         let backend = state.backend.clone();
@@ -42,15 +60,7 @@ impl ComponentOwned for Panel {
                 .then(|| backend.grids.read().get(&id).copied().unwrap_or((24, 80)))
         });
         let observing = remote_phase == Some(RemotePhase::Observing);
-        let allow_focus = remote_phase
-            .as_ref()
-            .is_none_or(|phase| matches!(phase, RemotePhase::Ready | RemotePhase::Exited));
-        let shell_exited = state.exited_panels.contains(&panel_id)
-            && !matches!(remote_phase, Some(RemotePhase::Failed(_)));
-        let background = Color::from_rgb(10, 10, 10);
-
-        TerminalSurface::track_focus(handle.clone(), panel_id);
-        TerminalSurface::restore_focus(radio, tab_id, panel_id, allow_focus, None);
+        let allow_focus = Self::allows_focus(remote_phase.as_ref());
 
         let menu_backend = backend.clone();
         let menu = move || {
@@ -135,6 +145,10 @@ impl ComponentOwned for Panel {
         };
 
         let on_long_press = move |_| ContextMenu::open(touch_menu());
+
+        let shell_exited = state.exited_panels.contains(&panel_id)
+            && !matches!(remote_phase, Some(RemotePhase::Failed(_)));
+        let background = Color::from_rgb(10, 10, 10);
 
         LongPress::new(on_long_press).child(
             rect()

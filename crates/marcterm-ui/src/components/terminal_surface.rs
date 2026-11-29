@@ -227,7 +227,7 @@ impl TerminalSurface {
         let _ = handle.write_key(key, event.modifiers);
     }
 
-    pub fn track_focus(handle: TerminalHandle, panel_id: AccessibilityId) {
+    pub fn use_track_focus(handle: TerminalHandle, panel_id: AccessibilityId) {
         let focused_id = Platform::get().current_window().focused_accessibility_id;
         use_side_effect({
             let handle = handle.clone();
@@ -236,18 +236,16 @@ impl TerminalSurface {
         use_drop(move || handle.focus_changed(false));
     }
 
-    pub fn restore_focus(
+    pub fn use_restore_focus(
         radio: AppRadio,
         tab_id: TabId,
         panel_id: AccessibilityId,
-        allow_focus: bool,
-        focus_blocked: Option<State<bool>>,
+        can_focus: impl Fn() -> bool + 'static,
     ) {
-        let allow_focus = use_reactive(&allow_focus);
         let active = use_memo(move || {
+            let can_focus = can_focus();
             let state = radio.read();
-            allow_focus()
-                && !focus_blocked.is_some_and(|open| *open.read())
+            can_focus
                 && state.modal.is_none()
                 && state
                     .active_tab()

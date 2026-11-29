@@ -45,14 +45,16 @@ impl ComponentOwned for Panel {
 
         let mut radio = use_radio(AppChannel::Tabs);
         let expansion = use_hook(ExpandedPanel::get);
-        let is_expanded =
-            expansion.is_some_and(|panel| *panel.0.read() == Some((tab_id, panel_id)));
-
         let mut drop_hover = use_state(|| false);
         let drags = use_drag::<PanelDrag>();
-        let alt_held = use_hook(AltHeld::get).is_some_and(|alt| *alt.0.read());
-        let drag_active = move || alt_held || drags.peek().is_some();
+        let alt_held = use_hook(AltHeld::get);
+        let settings_open = use_hook(WorkspaceViewport::get).settings_open;
+        let theme = use_theme();
+        TerminalSurface::use_track_focus(handle.clone(), panel_id);
+        TerminalSurface::use_restore_focus(radio, tab_id, panel_id, move || !*settings_open.read());
 
+        let is_expanded =
+            expansion.is_some_and(|panel| *panel.0.read() == Some((tab_id, panel_id)));
         let (is_active, has_multiple_panels, shell_exited) = {
             let state = radio.read();
             let tab = state.tab(tab_id);
@@ -83,120 +85,94 @@ impl ComponentOwned for Panel {
                     | RemotePhase::Observing
             )
         );
-        let settings_open = use_hook(WorkspaceViewport::get).settings_open;
         let can_take_control = matches!(remote_phase, Some(RemotePhase::Observing));
-        let control_backend = backend.clone();
-        let drop_hovered = *drop_hover.read();
+        let separator_color = *theme.read().get_var::<Color>(ColorRole::Border.key());
 
-        let background_color: Color = if drop_hovered {
-            (28, 28, 28).into()
-        } else if is_active {
-            (10, 10, 10).into()
-        } else {
-            (15, 15, 15).into()
-        };
-        let border = if drop_hovered {
-            Border::new().fill((160, 160, 160)).width(2.0)
-        } else if has_multiple_panels && is_active {
-            Border::new().fill((70, 70, 70)).width(2.0)
-        } else {
-            Border::new().fill(Color::TRANSPARENT).width(2.0)
-        };
+        let open_menu: EventHandler<bool> = {
+            let backend = backend.clone();
+            (move |from_down: bool| {
+                let separator = || menu_separator(separator_color);
+                let on_close = move || {
+                    radio.async_apply(AppAction::ClosePanel {
+                        tab_id,
+                        panel: panel_id,
+                    })
+                };
 
-        let title = {
-            let terminal = handle.term();
-            if terminal.title.is_empty() {
-                "terminal".into()
-            } else {
-                terminal.title.clone()
-            }
-        };
+                let on_split_horizontally =
+                    move || Panel::split(expansion, radio, Axis::Horizontal);
 
-        TerminalSurface::track_focus(handle.clone(), panel_id);
-        TerminalSurface::restore_focus(radio, tab_id, panel_id, true, Some(settings_open));
+                let on_split_vertically = move || Panel::split(expansion, radio, Axis::Vertical);
 
-        let separator_color = *use_theme().read().get_var::<Color>(ColorRole::Border.key());
-        let open_menu: EventHandler<bool> = (move |from_down: bool| {
-            let separator = || menu_separator(separator_color);
-            let on_close = move || {
-                radio.async_apply(AppAction::ClosePanel {
-                    tab_id,
-                    panel: panel_id,
-                })
-            };
-
-            let on_split_horizontally = move || Panel::split(expansion, radio, Axis::Horizontal);
-
-            let on_split_vertically = move || Panel::split(expansion, radio, Axis::Vertical);
-
-            let menu = Menu::new()
-                .map(expansion, |el, ExpandedPanel(mut expanded_panel)| {
-                    let on_activate = move || {
-                        if is_expanded {
-                            expanded_panel.set(None);
-                        } else {
-                            if let Some(tab) = radio.write().tab_mut(tab_id) {
-                                tab.activate_panel(panel_id);
-                            }
-
-                            expanded_panel.set(Some((tab_id, panel_id)));
-                        }
-                    };
-
-                    el.child(menu_item(
-                        SvgViewer::new(if is_expanded {
-                            lucide::minimize()
-                        } else {
-                            lucide::maximize()
-                        }),
-                        if is_expanded { "Shrink" } else { "Expand" },
-                        on_activate,
-                    ))
-                })
-                .child(separator())
-                .child(menu_item(
-                    SvgViewer::new(lucide::square_split_vertical()),
-                    "Split vertically",
-                    on_split_vertically,
-                ))
-                .child(menu_item(
-                    SvgViewer::new(lucide::square_split_horizontal()),
-                    "Split horizontally",
-                    on_split_horizontally,
-                ))
-                .map(backend.clone(), |el, backend| {
-                    let el = el.child(separator());
-                    if can_take_control {
-                        let on_take_control = move || backend.take_control(terminal_id);
-
-                        el.child(menu_item(
-                            SvgViewer::new(lucide::monitor()),
-                            "Take control",
-                            on_take_control,
-                        ))
-                    } else {
-                        let on_activate = move || backend.toggle_preserve(terminal_id);
-
-                        el.child(menu_item(
-                            SvgViewer::new(lucide::monitor()),
-                            if preserved {
-                                "Fit terminal to panel"
+                let menu = Menu::new()
+                    .map(expansion, |el, ExpandedPanel(mut expanded_panel)| {
+                        let on_activate = move || {
+                            if is_expanded {
+                                expanded_panel.set(None);
                             } else {
-                                "Preserve server size"
-                            },
+                                if let Some(tab) = radio.write().tab_mut(tab_id) {
+                                    tab.activate_panel(panel_id);
+                                }
+
+                                expanded_panel.set(Some((tab_id, panel_id)));
+                            }
+                        };
+
+                        el.child(menu_item(
+                            SvgViewer::new(if is_expanded {
+                                lucide::minimize()
+                            } else {
+                                lucide::maximize()
+                            }),
+                            if is_expanded { "Shrink" } else { "Expand" },
                             on_activate,
                         ))
-                    }
-                })
-                .child(separator())
-                .child(menu_item(SvgViewer::new(lucide::x()), "Close", on_close));
-            if from_down {
-                ContextMenu::open_from_down(menu);
-            } else {
-                ContextMenu::open(menu);
-            }
-        })
-        .into();
+                    })
+                    .child(separator())
+                    .child(menu_item(
+                        SvgViewer::new(lucide::square_split_vertical()),
+                        "Split vertically",
+                        on_split_vertically,
+                    ))
+                    .child(menu_item(
+                        SvgViewer::new(lucide::square_split_horizontal()),
+                        "Split horizontally",
+                        on_split_horizontally,
+                    ))
+                    .map(backend.clone(), |el, backend| {
+                        let el = el.child(separator());
+                        if can_take_control {
+                            let on_take_control = move || backend.take_control(terminal_id);
+
+                            el.child(menu_item(
+                                SvgViewer::new(lucide::monitor()),
+                                "Take control",
+                                on_take_control,
+                            ))
+                        } else {
+                            let on_activate = move || backend.toggle_preserve(terminal_id);
+
+                            el.child(menu_item(
+                                SvgViewer::new(lucide::monitor()),
+                                if preserved {
+                                    "Fit terminal to panel"
+                                } else {
+                                    "Preserve server size"
+                                },
+                                on_activate,
+                            ))
+                        }
+                    })
+                    .child(separator())
+                    .child(menu_item(SvgViewer::new(lucide::x()), "Close", on_close));
+                if from_down {
+                    ContextMenu::open_from_down(menu);
+                } else {
+                    ContextMenu::open(menu);
+                }
+            })
+            .into()
+        };
         let on_press = move |_| {
             if let Some(tab) = radio.write().tab_mut(tab_id) {
                 tab.activate_panel(panel_id);
@@ -256,6 +232,42 @@ impl ComponentOwned for Panel {
             }
         };
 
+        let on_drop = move |drag: PanelDrag| {
+            radio.async_apply(AppAction::SwapPanels {
+                tab_id,
+                first: drag.0,
+                second: panel_id,
+            });
+        };
+
+        let on_drag_over = move |over: bool| drop_hover.set_if_modified(over);
+
+        let alt_held = alt_held.is_some_and(|alt| *alt.0.read());
+        let drag_active = alt_held || drags.peek().is_some();
+        let drop_hovered = *drop_hover.read();
+        let background_color: Color = if drop_hovered {
+            (28, 28, 28).into()
+        } else if is_active {
+            (10, 10, 10).into()
+        } else {
+            (15, 15, 15).into()
+        };
+        let border = if drop_hovered {
+            Border::new().fill((160, 160, 160)).width(2.0)
+        } else if has_multiple_panels && is_active {
+            Border::new().fill((70, 70, 70)).width(2.0)
+        } else {
+            Border::new().fill(Color::TRANSPARENT).width(2.0)
+        };
+        let title = {
+            let terminal = handle.term();
+            if terminal.title.is_empty() {
+                "terminal".into()
+            } else {
+                terminal.title.clone()
+            }
+        };
+
         let panel = rect()
             .expanded()
             .layer(Layer::Relative(1))
@@ -277,7 +289,7 @@ impl ComponentOwned for Panel {
             .on_key_up(on_key_up)
             .on_key_down(on_key_down)
             .maybe_child(
-                control_backend
+                backend
                     .zip(remote_phase.as_ref())
                     .filter(|(_, phase)| phase.notice().is_some())
                     .map(|(backend, phase)| {
@@ -302,21 +314,11 @@ impl ComponentOwned for Panel {
                 font_family,
                 background: background_color,
                 allow_focus: true,
-                pointer_enabled: !drag_active(),
+                pointer_enabled: !drag_active,
                 show_scrollbar: true,
                 preserved_grid: preserved.then_some(remote_grid),
                 shell_exited: shell_exited && !matches!(remote_phase, Some(RemotePhase::Failed(_))),
             });
-
-        let on_drop = move |drag: PanelDrag| {
-            radio.async_apply(AppAction::SwapPanels {
-                tab_id,
-                first: drag.0,
-                second: panel_id,
-            });
-        };
-
-        let on_drag_over = move |over: bool| drop_hover.set_if_modified(over);
 
         DragZone::new(PanelDrag(panel_id))
             .child(
