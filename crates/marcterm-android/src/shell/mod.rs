@@ -1,14 +1,6 @@
-mod add_project;
-mod device_editor;
-mod entry;
 mod navigation_bar;
-mod panel;
+mod pages;
 mod routes;
-mod session_tree;
-mod sessions;
-mod settings;
-mod terminal;
-mod terminal_controls;
 mod top_bar;
 
 use std::path::PathBuf;

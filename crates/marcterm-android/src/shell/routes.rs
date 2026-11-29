@@ -1,20 +1,15 @@
 use freya::prelude::*;
-use freya::radio::use_radio;
 use freya::router::*;
-use marcterm_ui::ModalHost;
-use marcterm_ui::state::AppChannel;
-use marcterm_ui::workspace::current_backend;
 
 use crate::shell::{
     ClientView,
-    add_project::AddProject,
-    device_editor::{NewDeviceEditor, SavedDeviceEditor},
-    entry::Devices,
     navigation_bar::NavDestination,
-    session_tree::SessionTree,
-    sessions::Sessions,
-    settings::{About, Metrics, Plugins, Settings},
-    terminal::TerminalPage,
+    pages::{
+        devices::{Devices, NewDeviceEditor, SavedDeviceEditor},
+        sessions::Sessions,
+        settings::{About, Metrics, Plugins, Settings},
+        workspace::{AddProject, SessionTree, TerminalPage, WorkspaceView},
+    },
 };
 
 #[derive(Clone, PartialEq, Routable)]
@@ -91,45 +86,5 @@ impl Route {
 
     pub fn workspace(&self) -> bool {
         matches!(self, Self::Session | Self::Terminal | Self::AddProject)
-    }
-}
-
-#[derive(PartialEq)]
-struct WorkspaceView;
-
-impl Component for WorkspaceView {
-    fn render(&self) -> impl IntoElement {
-        let backend = use_hook(current_backend);
-        if backend.is_none() {
-            return Sessions.into_element();
-        }
-
-        rect()
-            .expanded()
-            .vertical()
-            .content(Content::flex())
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .height(Size::flex(1.))
-                    .child(Outlet::<Route>::new()),
-            )
-            .child(WorkspaceChrome)
-            .into_element()
-    }
-}
-
-#[derive(PartialEq)]
-struct WorkspaceChrome;
-
-impl Component for WorkspaceChrome {
-    fn render(&self) -> impl IntoElement {
-        let radio = use_radio(AppChannel::Tabs);
-        rect()
-            .width(Size::fill())
-            .child(rect().layer(Layer::OverlayLevel(3)).child(ModalHost))
-            .map(radio.read().notice.clone(), |el, notice| {
-                el.child(rect().padding(8.).child(notice))
-            })
     }
 }

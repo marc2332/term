@@ -1,7 +1,7 @@
 use freya::animation::{AnimNum, Ease, Function, use_animation_transition};
 use freya::icons::lucide;
+use freya::material_design::RippleExt;
 use freya::prelude::*;
-use marcterm_ui::RoundedRippleExt;
 
 use crate::shell::routes::Route;
 
@@ -110,7 +110,7 @@ impl Component for NavItem {
             .height(Size::px(56.))
             .padding(0.)
             .on_press(on_press)
-            .rounded_ripple()
+            .ripple()
             .child(
                 rect()
                     .expanded()

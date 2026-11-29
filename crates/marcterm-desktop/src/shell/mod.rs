@@ -1,16 +1,7 @@
-mod app;
-mod device_dialog;
-mod device_home;
-mod device_switcher;
-mod navigation;
-mod panel;
-mod sessions;
-mod settings;
-mod shortcuts;
-mod tab_bar;
-mod tab_content;
-mod titlebar;
-mod welcome;
+mod chrome;
+mod devices;
+mod settings_window;
+mod workspace;
 
 use std::path::PathBuf;
 
@@ -19,14 +10,13 @@ use marcterm_ui::remote::{ClientContext, ClientRuntime};
 use marcterm_ui::workspace::ServerWorkspace;
 use marcterm_ui::{AppBackdrop, AppTheme};
 
-use crate::shell::{
-    app::DesktopWorkspace, device_dialog::DeviceDialog, device_home::DeviceHome,
-    navigation::ClientNavigation, sessions::SessionHome, titlebar::Titlebar,
-};
+use self::chrome::Titlebar;
+use self::devices::{ClientNavigation, DeviceDialog, DeviceHome, SessionHome};
+use self::workspace::DesktopWorkspace;
 
 const PAGE_PADDING: f32 = 8.;
 
-pub use navigation::LocalServerLauncher;
+pub use devices::LocalServerLauncher;
 
 #[derive(Clone, PartialEq)]
 pub struct DesktopShell {

@@ -1,7 +1,7 @@
 use freya::icons::lucide;
+use freya::material_design::RippleExt;
 use freya::prelude::*;
 
-use crate::RoundedRippleExt;
 use marcterm_secrets::SecretString;
 
 use crate::DeviceProfile;
@@ -215,7 +215,7 @@ impl ComponentOwned for DeviceForm {
                     .child(
                         Button::new()
                             .on_press(on_cancel_press)
-                            .rounded_ripple()
+                            .ripple()
                             .child("Cancel"),
                     )
                     .child(
@@ -223,7 +223,7 @@ impl ComponentOwned for DeviceForm {
                             .filled()
                             .enabled(!busy)
                             .on_press(on_connect)
-                            .rounded_ripple()
+                            .ripple()
                             .child(if busy { "Connecting…" } else { "Connect" }),
                     ),
             )

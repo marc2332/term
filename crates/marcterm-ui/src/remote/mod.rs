@@ -1,5 +1,8 @@
 mod device_form;
+mod profiles;
 mod sessions;
+
+pub use profiles::DeviceProfile;
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -10,7 +13,6 @@ use futures::future::{Either, select};
 use marcterm_client::{Connection, WorkspaceSessionInfo};
 use marcterm_secrets::{ExposeSecret, SecretString, Secrets};
 
-use crate::DeviceProfile;
 use crate::workspace::WorkspaceContext;
 
 pub use device_form::DeviceForm;

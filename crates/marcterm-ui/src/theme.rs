@@ -171,11 +171,7 @@ impl AppTheme {
         theme.set_var("marcterm.select_background", SURFACE);
         theme.set_var("marcterm.popup_background", SURFACE);
 
-        TypographyScale {
-            base_size: 17.,
-            ..TypographyScale::default()
-        }
-        .apply_to(&mut theme.variables);
+        TypographyScale::default().apply_to(&mut theme.variables);
 
         Density { factor: 1.15 }.apply_to(&mut theme.variables);
         CornerRadiusScale {

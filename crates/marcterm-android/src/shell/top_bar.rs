@@ -1,6 +1,6 @@
 use freya::icons::lucide;
+use freya::material_design::RippleExt;
 use freya::prelude::*;
-use marcterm_ui::RoundedRippleExt;
 
 #[derive(PartialEq)]
 pub(super) struct TopBar {
@@ -61,7 +61,7 @@ impl Component for TopBar {
                         .height(Size::px(44.))
                         .padding(0.)
                         .on_press(on_press)
-                        .rounded_ripple()
+                        .ripple()
                         .child(
                             SvgViewer::new(lucide::arrow_left())
                                 .width(Size::px(22.))
