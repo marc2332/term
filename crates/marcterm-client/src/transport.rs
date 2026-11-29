@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::{
     http::HeaderValue,
 };
 
-use crate::transport::connection::{ConnectionAttempt, ConnectionEnd, StreamState};
+use crate::transport::connection::{ConnectionAttempt, ConnectionEnd, ReplayCursor};
 pub use crate::transport::events::{StreamCommand, StreamEvent, TerminalEvents, TerminalStream};
 use crate::{Connection, ConnectionInner};
 
@@ -28,7 +28,7 @@ impl TerminalStream {
         let control = Connection(connection.clone()).control().await;
         tokio::spawn(async move {
             let mut first = Some(started);
-            let mut state = StreamState { next_sequence: 0 };
+            let mut cursor = ReplayCursor::default();
             let mut delay = 1;
             let mut offer_binary = true;
             loop {
@@ -55,7 +55,8 @@ impl TerminalStream {
                     .replacen("http://", "ws://", 1);
                 endpoint.push_str(&format!(
                     "/api/sessions/{session_id}/stream?from={}&attachment_id={}",
-                    state.next_sequence, attachment.id
+                    cursor.next_sequence(),
+                    attachment.id
                 ));
                 let request = endpoint.into_client_request().and_then(|mut request| {
                     if offer_binary {
@@ -139,7 +140,7 @@ impl TerminalStream {
                 }
                 let attempt = ConnectionAttempt { socket, binary };
                 match attempt
-                    .run(&mut state, &receiver, &sender, &attachment)
+                    .run(&mut cursor, &receiver, &sender, &attachment)
                     .await
                 {
                     ConnectionEnd::Stopped | ConnectionEnd::Exited => break,

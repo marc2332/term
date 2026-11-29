@@ -8,8 +8,34 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 use crate::control::ControlAttachment;
 use crate::transport::{StreamCommand, StreamEvent};
 
-pub(super) struct StreamState {
-    pub next_sequence: u64,
+#[derive(Default)]
+pub(super) struct ReplayCursor {
+    next_sequence: u64,
+}
+
+impl ReplayCursor {
+    pub fn next_sequence(&self) -> u64 {
+        self.next_sequence
+    }
+
+    fn after_event(&self, sequence: u64) -> Result<u64, ConnectionEnd> {
+        if sequence != self.next_sequence {
+            return Err(ConnectionEnd::Disconnected(
+                "Terminal output gap, refusing an invalid restore".into(),
+            ));
+        }
+        Self::after_snapshot(sequence)
+    }
+
+    fn after_snapshot(sequence: u64) -> Result<u64, ConnectionEnd> {
+        sequence
+            .checked_add(1)
+            .ok_or_else(|| ConnectionEnd::Disconnected("Invalid terminal frame".into()))
+    }
+
+    fn commit(&mut self, sequence: u64) {
+        self.next_sequence = sequence;
+    }
 }
 
 pub(super) enum ConnectionEnd {
@@ -29,7 +55,7 @@ where
 {
     pub async fn run(
         self,
-        state: &mut StreamState,
+        cursor: &mut ReplayCursor,
         commands: &async_channel::Receiver<StreamCommand>,
         events: &async_channel::Sender<StreamEvent>,
         attachment: &ControlAttachment,
@@ -41,7 +67,7 @@ where
             let reader = Self::read(
                 &mut source,
                 self.binary,
-                &mut state.next_sequence,
+                cursor,
                 attachment,
                 &ready,
                 events,
@@ -86,7 +112,7 @@ where
     async fn read(
         source: &mut (impl Stream<Item = Result<Message, Error>> + Unpin),
         binary: bool,
-        next_sequence: &mut u64,
+        cursor: &mut ReplayCursor,
         attachment: &ControlAttachment,
         ready: &watch::Sender<bool>,
         events: &async_channel::Sender<StreamEvent>,
@@ -119,10 +145,10 @@ where
                     columns,
                     data,
                 }) => {
-                    let Some(next) = sequence.checked_add(1) else {
-                        return ConnectionEnd::Disconnected("Invalid terminal frame".into());
-                    };
-                    committed_sequence = Some(next);
+                    committed_sequence = Some(match ReplayCursor::after_snapshot(sequence) {
+                        Ok(next) => next,
+                        Err(end) => return end,
+                    });
                     if events
                         .send(StreamEvent::Resized { rows, columns })
                         .await
@@ -151,7 +177,7 @@ where
                     next_sequence: watermark,
                     controlling: _,
                 }) => {
-                    if watermark != *next_sequence {
+                    if watermark != cursor.next_sequence() {
                         return ConnectionEnd::Disconnected(
                             "Terminal replay sequence mismatch".into(),
                         );
@@ -172,15 +198,10 @@ where
                 ServerMessage::Connection(ConnectionEvent::Control { .. }) => continue,
             };
             if let Some(sequence) = sequence {
-                if sequence != *next_sequence {
-                    return ConnectionEnd::Disconnected(
-                        "Terminal output gap, refusing an invalid restore".into(),
-                    );
-                }
-                let Some(next) = next_sequence.checked_add(1) else {
-                    return ConnectionEnd::Disconnected("Invalid terminal frame".into());
-                };
-                committed_sequence = Some(next);
+                committed_sequence = Some(match cursor.after_event(sequence) {
+                    Ok(next) => next,
+                    Err(end) => return end,
+                });
             }
             let initialized = matches!(event, StreamEvent::Ready);
             if events.send(event).await.is_err() {
@@ -191,7 +212,7 @@ where
             }
             // Commit replay progress after the application queue owns the event.
             if let Some(next) = committed_sequence {
-                *next_sequence = next;
+                cursor.commit(next);
             }
             if ended {
                 return ConnectionEnd::Exited;

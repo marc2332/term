@@ -79,10 +79,12 @@ impl TerminalConnection {
         } else {
             watch::channel(lease)
         };
-        let (_stop, mut stopped) = watch::channel(false);
-        if let Some(binding) = &self.binding {
-            stopped = binding.0.stopped.subscribe();
-        }
+        let stopped = async {
+            match &self.binding {
+                Some(binding) => binding.0.wait_stopped().await,
+                None => std::future::pending().await,
+            }
+        };
         let (ready, initialized) = watch::channel(false);
         let (last_received, activity) = watch::channel(Instant::now());
         let (protocol, replies) = async_channel::bounded(8);
@@ -110,7 +112,7 @@ impl TerminalConnection {
             tokio::select! {
                 reason = writer.run() => reason,
                 _ = &mut reader => None,
-                _ = stopped.changed() => None,
+                _ = stopped => None,
             }
         };
         if let Some(binding) = &self.binding {
@@ -138,8 +140,10 @@ impl TerminalConnection {
         if !initialized && ready.changed().await.is_err() {
             return;
         }
-        if let Some(binding) = &self.binding {
-            binding.0.ready.send_replace(true);
+        if let Some(binding) = &self.binding
+            && !binding.0.finish_replay()
+        {
+            return;
         }
         loop {
             tokio::select! {

@@ -10,12 +10,56 @@ use marcterm_client::{StreamCommand, StreamEvent, TerminalEvents};
 
 use crate::workspace::{RemotePhase, WorkspaceBackend};
 
+#[derive(Clone, Copy, PartialEq)]
+enum ReplayPhase {
+    Replaying,
+    Live,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PanelRole {
+    Controller,
+    Observer,
+}
+
+struct PanelAccess {
+    replay: Cell<ReplayPhase>,
+    role: Cell<PanelRole>,
+}
+
+impl PanelAccess {
+    fn new() -> Self {
+        Self {
+            replay: Cell::new(ReplayPhase::Replaying),
+            role: Cell::new(PanelRole::Controller),
+        }
+    }
+
+    fn accepts_input(&self) -> bool {
+        self.replay.get() == ReplayPhase::Live && self.role.get() == PanelRole::Controller
+    }
+
+    fn live_phase(&self) -> Option<RemotePhase> {
+        (self.replay.get() == ReplayPhase::Live).then(|| match self.role.get() {
+            PanelRole::Controller => RemotePhase::Ready,
+            PanelRole::Observer => RemotePhase::Observing,
+        })
+    }
+
+    fn control_changed(&self, controlling: bool) -> PanelRole {
+        self.role.replace(if controlling {
+            PanelRole::Controller
+        } else {
+            PanelRole::Observer
+        })
+    }
+}
+
 struct ServerPtyBackend {
     commands: Rc<RefCell<Option<async_channel::Sender<StreamCommand>>>>,
     output: Rc<RefCell<Option<TerminalOutput>>>,
-    replaying: Rc<Cell<bool>>,
+    access: Rc<PanelAccess>,
     applying_size: Rc<Cell<bool>>,
-    observing: Rc<Cell<bool>>,
     viewport: Rc<Cell<(u16, u16)>>,
     measured: Option<async_channel::Sender<()>>,
     sent_size: Rc<Cell<Option<(u16, u16)>>>,
@@ -32,7 +76,7 @@ impl TerminalBackend for ServerPtyBackend {
 
     /// Queues bounded input chunks when the terminal is live and locally controlled.
     fn write(&mut self, data: &[u8]) -> Result<(), TerminalError> {
-        if self.replaying.get() || self.observing.get() {
+        if !self.access.accepts_input() {
             return Ok(());
         }
         let commands = self.commands.borrow();
@@ -59,8 +103,7 @@ impl TerminalBackend for ServerPtyBackend {
             let _ = measured.try_send(());
         }
 
-        if self.replaying.get() || self.observing.get() || self.preserved.peek().contains(&self.id)
-        {
+        if !self.access.accepts_input() || self.preserved.peek().contains(&self.id) {
             return;
         }
         if self.sent_size.get() == Some(size) {
@@ -126,8 +169,7 @@ fn connect_terminal(
     }
     let output = Rc::new(RefCell::new(None));
     let commands = Rc::new(RefCell::new(None));
-    let replaying = Rc::new(Cell::new(true));
-    let observing = Rc::new(Cell::new(false));
+    let access = Rc::new(PanelAccess::new());
     let applying_size = Rc::new(Cell::new(false));
     let viewport = Rc::new(Cell::new((24, 80)));
     let sent_size = Rc::new(Cell::new(None));
@@ -137,8 +179,7 @@ fn connect_terminal(
         ServerPtyBackend {
             commands: commands.clone(),
             output: output.clone(),
-            replaying: replaying.clone(),
-            observing: observing.clone(),
+            access: access.clone(),
             applying_size: applying_size.clone(),
             viewport: viewport.clone(),
             measured: Some(measured_sender),
@@ -238,38 +279,26 @@ fn connect_terminal(
                             applying_size.set(false);
                         }
                         StreamEvent::Ready => {
-                            replaying.set(false);
-                            phases.write().insert(
-                                id,
-                                if observing.get() {
-                                    RemotePhase::Observing
-                                } else {
-                                    RemotePhase::Ready
-                                },
-                            );
-                            if !observing.get() {
+                            access.replay.set(ReplayPhase::Live);
+                            if let Some(phase) = access.live_phase() {
+                                phases.write().insert(id, phase);
+                            }
+                            if access.accepts_input() {
                                 sent_size.set(None);
                                 let size = viewport.get();
                                 worker_handle.resize(size.0, size.1);
                             }
                         }
                         StreamEvent::ControlChanged(controlling) => {
-                            let was_observing = observing.replace(!controlling);
+                            let previous = access.control_changed(controlling);
                             let mut preserved = backend.preserved;
-                            if controlling && was_observing {
+                            if controlling && previous == PanelRole::Observer {
                                 preserved.write().remove(&id);
                             } else if !controlling {
                                 preserved.write().insert(id);
                             }
-                            if !replaying.get() {
-                                phases.write().insert(
-                                    id,
-                                    if controlling {
-                                        RemotePhase::Ready
-                                    } else {
-                                        RemotePhase::Observing
-                                    },
-                                );
+                            if let Some(phase) = access.live_phase() {
+                                phases.write().insert(id, phase);
                                 if controlling {
                                     sent_size.set(None);
                                     let size = viewport.get();
@@ -278,7 +307,7 @@ fn connect_terminal(
                             }
                         }
                         StreamEvent::Disconnected(error) => {
-                            replaying.set(true);
+                            access.replay.set(ReplayPhase::Replaying);
                             phases.write().insert(id, RemotePhase::Failed(error));
                         }
                         StreamEvent::Exit(_) => {

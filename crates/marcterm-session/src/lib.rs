@@ -60,9 +60,47 @@ struct History {
     next_sequence: u64,
     rows: u16,
     columns: u16,
-    output_ended: bool,
-    exit_code: Option<u32>,
-    exit_announced: bool,
+    exit: ExitPhase,
+}
+
+#[derive(Clone, Copy)]
+enum ExitPhase {
+    Running,
+    AwaitingOutputEnd(u32),
+    AwaitingExitCode,
+    Published(u32),
+}
+
+enum ExitSignal {
+    OutputEnded,
+    ProcessExited(u32),
+}
+
+impl ExitPhase {
+    fn receive(&mut self, signal: ExitSignal) -> Option<u32> {
+        *self = match (*self, signal) {
+            (Self::Running, ExitSignal::OutputEnded) => Self::AwaitingExitCode,
+            (Self::Running, ExitSignal::ProcessExited(code)) => Self::AwaitingOutputEnd(code),
+            (Self::AwaitingOutputEnd(code), ExitSignal::OutputEnded)
+            | (Self::AwaitingExitCode, ExitSignal::ProcessExited(code)) => {
+                *self = Self::Published(code);
+                return Some(code);
+            }
+            _ => return None,
+        };
+        None
+    }
+
+    fn code(self) -> Option<u32> {
+        match self {
+            Self::Published(code) | Self::AwaitingOutputEnd(code) => Some(code),
+            Self::Running | Self::AwaitingExitCode => None,
+        }
+    }
+
+    fn published(self) -> bool {
+        matches!(self, Self::Published(_))
+    }
 }
 
 pub struct Session {
@@ -83,6 +121,29 @@ struct ControlState {
     owner: Option<u64>,
 }
 
+impl ControlState {
+    fn claim(&mut self, replace: bool) -> Result<Option<u64>, String> {
+        if self.owner.is_some() && !replace {
+            return Ok(None);
+        }
+
+        self.generation = self
+            .generation
+            .checked_add(1)
+            .ok_or("Terminal control generation exhausted")?;
+        self.owner = Some(self.generation);
+        Ok(self.owner)
+    }
+
+    fn release(&mut self, generation: u64) -> bool {
+        if self.owner != Some(generation) {
+            return false;
+        }
+        self.owner = None;
+        true
+    }
+}
+
 pub struct ControllerLease {
     session: Arc<Session>,
     generation: u64,
@@ -97,9 +158,8 @@ impl ControllerLease {
     pub fn revoke(&self) {
         self.active.store(false, Ordering::Release);
         if let Ok(mut state) = self.session.control.try_lock()
-            && state.owner == Some(self.generation)
+            && state.release(self.generation)
         {
-            state.owner = None;
             self.session.control_changed.send_replace(());
         }
     }
@@ -140,9 +200,8 @@ impl ControllerLease {
 impl Drop for ControllerLease {
     fn drop(&mut self) {
         if let Ok(mut state) = self.session.control.lock()
-            && state.owner == Some(self.generation)
+            && state.release(self.generation)
         {
-            state.owner = None;
             self.session.control_changed.send_replace(());
         }
     }
@@ -238,9 +297,7 @@ impl Session {
                 next_sequence: 0,
                 rows: request.rows,
                 columns: request.columns,
-                output_ended: false,
-                exit_code: None,
-                exit_announced: false,
+                exit: ExitPhase::Running,
             }),
             events,
             control: Mutex::new(ControlState::default()),
@@ -285,7 +342,7 @@ impl Session {
                     }
                 }
             }
-            reader_session.finish(None);
+            reader_session.finish(ExitSignal::OutputEnded);
         });
         let waiter_session = session.clone();
         std::thread::spawn(move || {
@@ -299,7 +356,7 @@ impl Session {
                     1
                 }
             };
-            waiter_session.finish(Some(code));
+            waiter_session.finish(ExitSignal::ProcessExited(code));
         });
         Ok(session)
     }
@@ -333,20 +390,11 @@ impl Session {
         Ok(())
     }
 
-    fn finish(&self, code: Option<u32>) {
+    fn finish(&self, signal: ExitSignal) {
         let Ok(mut history) = self.history.lock() else {
             return;
         };
-        if let Some(code) = code {
-            history.exit_code = Some(code);
-        } else {
-            history.output_ended = true;
-        }
-        if history.output_ended
-            && !history.exit_announced
-            && let Some(code) = history.exit_code
-        {
-            history.exit_announced = true;
+        if let Some(code) = history.exit.receive(signal) {
             let sequence = history.next_sequence;
             self.append(&mut history, TerminalEvent::Exit { sequence, code });
         }
@@ -355,7 +403,7 @@ impl Session {
     pub fn is_running(&self) -> bool {
         self.history
             .lock()
-            .is_ok_and(|history| history.exit_code.is_none())
+            .is_ok_and(|history| history.exit.code().is_none())
     }
 
     pub fn info(&self) -> Result<SessionInfo, String> {
@@ -375,8 +423,8 @@ impl Session {
             rows: history.rows,
             columns: history.columns,
             controller_attached,
-            exited: history.exit_code.is_some(),
-            exit_code: history.exit_code,
+            exited: history.exit.code().is_some(),
+            exit_code: history.exit.code(),
             first_sequence: history
                 .events
                 .front()
@@ -412,12 +460,12 @@ impl Session {
         let replay = if from == 0 || from < first {
             let data = history.terminal.snapshot();
             let mut replay = vec![TerminalEvent::Snapshot {
-                sequence: history.next_sequence - 1 - u64::from(history.exit_announced),
+                sequence: history.next_sequence - 1 - u64::from(history.exit.published()),
                 rows: history.rows,
                 columns: history.columns,
                 data,
             }];
-            if history.exit_announced
+            if history.exit.published()
                 && let Some(event) = history.events.back()
             {
                 replay.push(event.clone());
@@ -457,18 +505,13 @@ impl Session {
             .control
             .lock()
             .map_err(|_| "Terminal control unavailable")?;
-        if state.owner.is_some() && !replace {
+        let Some(generation) = state.claim(replace)? else {
             return Ok(None);
-        }
-        state.generation = state
-            .generation
-            .checked_add(1)
-            .ok_or("Terminal control generation exhausted")?;
-        state.owner = Some(state.generation);
+        };
         self.control_changed.send_replace(());
         Ok(Some(ControllerLease {
             session: self.clone(),
-            generation: state.generation,
+            generation,
             active: AtomicBool::new(true),
         }))
     }

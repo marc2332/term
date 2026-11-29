@@ -29,8 +29,7 @@ impl AttachmentRegistry {
         let attachment = self.0.lock().ok()?.get(id)?.upgrade()?;
         if attachment.session.id != session_id
             || attachment.token.as_ref() != token
-            || *attachment.stopped.borrow()
-            || attachment.bound.swap(true, Ordering::AcqRel)
+            || !attachment.bind()
         {
             return None;
         }
@@ -44,15 +43,21 @@ pub(crate) enum TerminalWork {
     TakeControl(u64),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AttachmentPhase {
+    Registered,
+    Bound,
+    Ready,
+    Stopped,
+}
+
 pub(crate) struct Attachment {
     pub id: String,
     pub session: Arc<Session>,
     pub token: Arc<str>,
     pub ownership: watch::Sender<Option<Arc<ControllerLease>>>,
-    pub stopped: watch::Sender<bool>,
-    pub ready: watch::Sender<bool>,
+    phase: watch::Sender<AttachmentPhase>,
     pub commands: async_channel::Sender<TerminalWork>,
-    bound: AtomicBool,
     gate: Mutex<()>,
     observe: AtomicBool,
 }
@@ -71,9 +76,7 @@ impl Attachment {
                 token,
                 commands,
                 ownership: watch::channel(None).0,
-                stopped: watch::channel(false).0,
-                ready: watch::channel(false).0,
-                bound: AtomicBool::new(false),
+                phase: watch::channel(AttachmentPhase::Registered).0,
                 gate: Mutex::new(()),
                 observe: AtomicBool::new(observe),
             }),
@@ -81,18 +84,51 @@ impl Attachment {
         )
     }
 
+    fn advance(&self, from: AttachmentPhase, to: AttachmentPhase) -> bool {
+        self.phase.send_if_modified(|phase| {
+            if *phase != from {
+                return false;
+            }
+            *phase = to;
+            true
+        })
+    }
+
+    fn bind(&self) -> bool {
+        self.advance(AttachmentPhase::Registered, AttachmentPhase::Bound)
+    }
+
+    pub fn finish_replay(&self) -> bool {
+        self.advance(AttachmentPhase::Bound, AttachmentPhase::Ready)
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        *self.phase.borrow() == AttachmentPhase::Stopped
+    }
+
+    pub async fn wait_stopped(&self) {
+        let mut phase = self.phase.subscribe();
+        let _ = phase
+            .wait_for(|phase| *phase == AttachmentPhase::Stopped)
+            .await;
+    }
+
     pub fn stop(&self) {
         if let Ok(_guard) = self.gate.lock() {
-            self.stopped.send_replace(true);
-            if let Some(lease) = self.ownership.send_replace(None) {
-                lease.revoke();
-            }
-            self.commands.close();
+            self.stop_locked();
         }
     }
 
+    fn stop_locked(&self) {
+        self.phase.send_replace(AttachmentPhase::Stopped);
+        if let Some(lease) = self.ownership.send_replace(None) {
+            lease.revoke();
+        }
+        self.commands.close();
+    }
+
     pub fn lease(&self, generation: u64) -> Option<Arc<ControllerLease>> {
-        if *self.stopped.borrow() || !*self.ready.borrow() {
+        if *self.phase.borrow() != AttachmentPhase::Ready {
             return None;
         }
         self.ownership
@@ -111,7 +147,7 @@ impl Attachment {
         let Ok(_guard) = self.gate.lock() else {
             return false;
         };
-        if *self.stopped.borrow() {
+        if self.is_stopped() {
             return false;
         }
         let generation = lease.as_ref().map(|lease| lease.generation());
@@ -125,10 +161,7 @@ impl Attachment {
             })
             .is_err()
         {
-            self.stopped.send_replace(true);
-            if let Some(lease) = self.ownership.send_replace(None) {
-                lease.revoke();
-            }
+            self.stop_locked();
             return false;
         }
         true
@@ -140,20 +173,14 @@ impl Attachment {
         commands: async_channel::Receiver<TerminalWork>,
         events: async_channel::Sender<ControlEvent>,
     ) {
-        let mut stopped = self.stopped.subscribe();
-        let mut ready = self.ready.subscribe();
+        let mut phase = self.phase.subscribe();
         let mut changes = self.session.control_changes();
         async {
-            if *stopped.borrow() { return; }
-            if !*ready.borrow() {
-                tokio::select! {
-                    biased;
-                    _ = stopped.changed() => return,
-                    result = ready.changed() => if result.is_err() { return; },
-                }
+            if phase.wait_for(|phase| matches!(phase, AttachmentPhase::Ready | AttachmentPhase::Stopped)).await.is_err() {
+                return;
             }
             loop {
-                if *stopped.borrow() || !state.auth.valid(&self.token).await { return; }
+                if self.is_stopped() || !state.auth.valid(&self.token).await { return; }
                 let current = self.ownership.borrow().clone();
                 if !current.as_ref().is_some_and(|lease| lease.is_active()) {
                     let session = self.session.clone();
@@ -167,11 +194,11 @@ impl Attachment {
                 }
                 tokio::select! {
                     biased;
-                    _ = stopped.changed() => return,
+                    _ = phase.changed() => return,
                     changed = changes.changed() => if changed.is_err() { return; },
                     command = commands.recv() => {
                         let Ok(command) = command else { return; };
-                        if *stopped.borrow() || !state.auth.valid(&self.token).await { return; }
+                        if self.is_stopped() || !state.auth.valid(&self.token).await { return; }
                         let applied = match command {
                             TerminalWork::Input(lease, data) => tokio::task::spawn_blocking(move || lease.write(&data)).await,
                             TerminalWork::Resize(lease, rows, columns) => tokio::task::spawn_blocking(move || lease.resize(rows, columns)).await,

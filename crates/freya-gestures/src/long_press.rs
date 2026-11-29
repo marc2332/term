@@ -5,19 +5,36 @@ use std::time::Duration;
 use freya::prelude::*;
 
 #[derive(Default)]
-struct PressState {
-    origin: Option<PointerEventData>,
-    task: Option<TaskHandle>,
-    activated: bool,
+enum PressState {
+    #[default]
+    Idle,
+    Armed {
+        origin: PointerEventData,
+        task: TaskHandle,
+    },
+    Activated(PointerEventData),
 }
 
 impl PressState {
     fn cancel(&mut self) {
-        if let Some(task) = self.task.take() {
+        if let Self::Armed { task, .. } = std::mem::take(self) {
             task.try_cancel();
         }
-        self.origin = None;
-        self.activated = false;
+    }
+
+    fn activate(&mut self) -> bool {
+        if let Self::Armed { origin, .. } = self {
+            *self = Self::Activated(origin.clone());
+            return true;
+        }
+        false
+    }
+
+    fn origin(&self) -> Option<&PointerEventData> {
+        match self {
+            Self::Idle => None,
+            Self::Armed { origin, .. } | Self::Activated(origin) => Some(origin),
+        }
     }
 
     fn same_pointer(origin: &PointerEventData, current: &PointerEventData) -> bool {
@@ -128,14 +145,13 @@ impl Component for LongPress {
                 }
                 let different_pointer = state
                     .borrow()
-                    .origin
-                    .as_ref()
+                    .origin()
                     .is_some_and(|origin| !PressState::same_pointer(origin, event.data()));
                 state.borrow_mut().cancel();
                 if different_pointer {
                     return;
                 }
-                state.borrow_mut().origin = Some(event.data().clone());
+                let origin = event.data().clone();
                 let activation = event.map(|pointer| match pointer {
                     PointerEventData::Mouse(mouse) => PressEventData::Mouse(mouse),
                     PointerEventData::Touch(touch) => PressEventData::Touch(touch),
@@ -144,17 +160,11 @@ impl Component for LongPress {
                 let on_activate = on_activate.clone();
                 let task = spawn(async move {
                     async_io::Timer::after(duration).await;
-                    {
-                        let mut state = task_state.borrow_mut();
-                        if state.origin.is_none() {
-                            return;
-                        }
-                        state.activated = true;
-                        state.task = None;
+                    if task_state.borrow_mut().activate() {
+                        on_activate.call(activation);
                     }
-                    on_activate.call(activation);
                 });
-                state.borrow_mut().task = Some(task);
+                *state.borrow_mut() = PressState::Armed { origin, task };
             }
         };
 
@@ -163,12 +173,14 @@ impl Component for LongPress {
             move |event: Event<PointerEventData>| {
                 let cancel = {
                     let state = state.borrow();
-                    !state.activated
-                        && state.origin.as_ref().is_some_and(|origin| {
+                    match &*state {
+                        PressState::Armed { origin, .. } => {
                             let distance = origin.global_location() - event.global_location();
                             PressState::same_pointer(origin, event.data())
                                 && distance.square_length() > tolerance * tolerance
-                        })
+                        }
+                        _ => false,
+                    }
                 };
                 if cancel {
                     state.borrow_mut().cancel();
@@ -181,11 +193,10 @@ impl Component for LongPress {
             move |event: Event<PointerEventData>| {
                 let mut state = state.borrow_mut();
                 if state
-                    .origin
-                    .as_ref()
+                    .origin()
                     .is_some_and(|origin| PressState::same_pointer(origin, event.data()))
                 {
-                    if state.activated {
+                    if matches!(*state, PressState::Activated(_)) {
                         event.prevent_default();
                     }
                     state.cancel();

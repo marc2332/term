@@ -240,7 +240,7 @@ impl ControlConnection {
                 observe,
             } => {
                 self.attachments
-                    .retain(|_, attachment| !*attachment.stopped.borrow());
+                    .retain(|_, attachment| !attachment.is_stopped());
                 if self.attachments.len() >= MAX_ATTACHMENTS {
                     return Self::error(
                         events,
@@ -357,9 +357,11 @@ impl ControlConnection {
                 return Err(());
             }
         };
-        let Some(attachment) = self.attachments.get(&attachment_id).filter(|attachment| {
-            attachment.session.id == session_id && !*attachment.stopped.borrow()
-        }) else {
+        let Some(attachment) = self
+            .attachments
+            .get(&attachment_id)
+            .filter(|attachment| attachment.session.id == session_id && !attachment.is_stopped())
+        else {
             return Self::error(
                 events,
                 request_id,
