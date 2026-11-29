@@ -1,15 +1,14 @@
 use freya::prelude::*;
 use freya::radio::use_radio;
 use freya::router::*;
-use freya_page::Page;
-use marcterm_ui::remote::{ClientContext, DeviceForm};
+use marcterm_ui::ModalHost;
 use marcterm_ui::state::AppChannel;
 use marcterm_ui::workspace::current_backend;
-use marcterm_ui::{DeviceProfile, ModalHost};
 
 use crate::shell::{
     ClientView,
     add_project::AddProject,
+    device_editor::{NewDeviceEditor, SavedDeviceEditor},
     entry::Devices,
     navigation_bar::NavDestination,
     session_tree::SessionTree,
@@ -62,6 +61,34 @@ impl Route {
         }
     }
 
+    pub fn select_destination(&self, destination: NavDestination) {
+        let active = self.destination();
+        if active == Some(destination) {
+            return;
+        }
+
+        let router = RouterContext::get();
+        let target = destination.route();
+        if target == Self::Settings {
+            router.push(target);
+        } else if active == Some(NavDestination::Settings) {
+            while router.current::<Self>().destination() == Some(NavDestination::Settings)
+                && router.can_go_back()
+            {
+                router.go_back();
+            }
+            if router.current::<Self>().destination() != Some(destination) {
+                router.replace(target);
+            }
+        } else if target == Self::Devices && router.can_go_back() {
+            router.go_back();
+        } else if *self == Self::Devices {
+            router.push(target);
+        } else {
+            router.replace(target);
+        }
+    }
+
     pub fn workspace(&self) -> bool {
         matches!(self, Self::Session | Self::Terminal | Self::AddProject)
     }
@@ -89,70 +116,6 @@ impl Component for WorkspaceView {
             )
             .child(WorkspaceChrome)
             .into_element()
-    }
-}
-
-#[derive(PartialEq)]
-struct NewDeviceEditor;
-
-impl Component for NewDeviceEditor {
-    fn render(&self) -> impl IntoElement {
-        DeviceEditor {
-            profile: DeviceProfile::default(),
-        }
-    }
-}
-
-#[derive(PartialEq)]
-struct SavedDeviceEditor {
-    id: String,
-}
-
-impl Component for SavedDeviceEditor {
-    fn render(&self) -> impl IntoElement {
-        let client = use_hook(ClientContext::get);
-        let model = client.read();
-        match model.device(&self.id) {
-            Some(device) => DeviceEditor {
-                profile: device.profile.clone(),
-            }
-            .into_element(),
-            None => {
-                let on_press = |_| RouterContext::get().go_back();
-
-                Button::new()
-                    .on_press(on_press)
-                    .child("Device not found. Go back")
-                    .into_element()
-            }
-        }
-    }
-}
-
-#[derive(PartialEq)]
-struct DeviceEditor {
-    profile: DeviceProfile,
-}
-
-impl Component for DeviceEditor {
-    fn render(&self) -> impl IntoElement {
-        let client = use_hook(ClientContext::get);
-
-        let on_cancel = (|()| RouterContext::get().go_back()).into();
-        let on_connected = EventHandler::new_current(|()| {
-            let router = RouterContext::get();
-            router.go_back();
-            if router.current::<Route>() != Route::Sessions {
-                router.push(Route::Sessions);
-            }
-        });
-
-        Page::new(DeviceForm {
-            context: client,
-            profile: self.profile.clone(),
-            on_cancel,
-            on_connected,
-        })
     }
 }
 

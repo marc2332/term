@@ -1,20 +1,20 @@
 use freya::prelude::*;
-use marcterm_ui::remote::{ClientContext, DeviceForm};
+use marcterm_ui::remote::DeviceForm;
 
 use crate::shell::navigation::ClientNavigation;
 
 #[derive(PartialEq)]
-pub struct DeviceDialog {
-    pub context: ClientContext,
-}
+pub(super) struct DeviceDialog;
 
 impl Component for DeviceDialog {
     fn render(&self) -> impl IntoElement {
-        let context = self.context;
         let navigation = use_hook(ClientNavigation::get);
-        let profile = navigation.dialog();
 
         let on_close_request = move |_| navigation.close_dialog();
+        let on_cancel = (move |()| navigation.close_dialog()).into();
+        let on_connected = (move |()| navigation.connected()).into();
+
+        let profile = navigation.dialog();
 
         Popup::new()
             .width(Size::window_percent(90.))
@@ -25,12 +25,7 @@ impl Component for DeviceDialog {
             .max_height(Size::window_percent(95.))
             .on_close_request(on_close_request)
             .map(profile, |el, profile| {
-                el.child(DeviceForm {
-                    context,
-                    profile,
-                    on_cancel: (move |()| navigation.close_dialog()).into(),
-                    on_connected: (move |()| navigation.connected()).into(),
-                })
+                el.child(DeviceForm::new(profile, on_cancel, on_connected))
             })
     }
 }

@@ -21,7 +21,6 @@ rio-vt = { version = "=0.5.29", default-features = false }
 freya-gestures.workspace = true
 marcterm-client.workspace = true
 marcterm-projects.workspace = true
-open.workspace = true
 blocking.workspace = true
 marcterm-android = { path = "../marcterm-android", optional = true }
 dirs.workspace = true

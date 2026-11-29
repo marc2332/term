@@ -71,6 +71,20 @@ fn settle(runner: &mut TestingRunner) {
 }
 
 #[test]
+fn keyboard_activation_toggles_the_sheet() {
+    let mut runner = launch();
+    let closed = grip_y(&runner);
+
+    runner.click_cursor((310., closed));
+    settle(&mut runner);
+    assert!(grip_y(&runner) > closed);
+
+    runner.press_key(Key::Named(NamedKey::Enter));
+    settle(&mut runner);
+    assert_eq!(grip_y(&runner), closed);
+}
+
+#[test]
 fn touch_drag_tracks_the_grip_and_settles_at_both_ends() {
     let mut runner = launch();
     let closed = grip_y(&runner);

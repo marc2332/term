@@ -743,4 +743,5 @@ fn worktree_group_renaming_commits_on_enter_and_blur_and_cancels_on_escape() {
         assert!(sidebar.paragraph_exists("recent"));
     }
     assert!(!sidebar.label_exists("Discarded worktrees"));
+    assert!(!sidebar.paragraph_exists("Discarded worktrees"));
 }

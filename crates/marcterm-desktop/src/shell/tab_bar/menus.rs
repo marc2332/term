@@ -181,7 +181,7 @@ pub(crate) fn worktree_menu(
         .map(worktree.pull_request.as_ref(), |el, pull_request| {
             let url = pull_request.url.clone();
             let on_open_on_github = move || {
-                let _ = open::that(&url);
+                Platform::get().open_url(url.clone());
             };
 
             el.child(menu_item(

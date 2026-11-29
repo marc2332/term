@@ -2,27 +2,31 @@ use freya::prelude::*;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Rename {
-    editing: State<bool>,
+    phase: State<RenamePhase>,
     value: State<String>,
-    was_focused: State<bool>,
-    cancelled: State<bool>,
     input_id: AccessibilityId,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum RenamePhase {
+    Closed,
+    AwaitingFocus,
+    Editing,
+    Cancelled,
 }
 
 impl Rename {
     pub(crate) fn begin(mut self, value: String) {
-        self.was_focused.set(false);
-        self.cancelled.set(false);
-        self.value.set(value);
-        self.editing.set(true);
+        self.value.set_if_modified(value);
+        self.phase.set_if_modified(RenamePhase::AwaitingFocus);
     }
 
     pub(crate) fn is_editing(self) -> bool {
-        *self.editing.read()
+        *self.phase.read() != RenamePhase::Closed
     }
 
     pub(crate) fn is_editing_untracked(self) -> bool {
-        *self.editing.peek()
+        *self.phase.peek() != RenamePhase::Closed
     }
 
     pub(crate) fn input(mut self) -> Input {
@@ -32,8 +36,10 @@ impl Rename {
                 false
             }
             Key::Named(NamedKey::Escape) => {
-                self.cancelled.set(true);
-                true
+                event.stop_propagation();
+                self.phase.set_if_modified(RenamePhase::Cancelled);
+                self.input_id.request_unfocus();
+                false
             }
             Key::Named(NamedKey::Tab) => false,
             _ => {
@@ -60,26 +66,24 @@ impl Rename {
 
 pub(crate) fn use_rename(mut commit: impl FnMut(String) + 'static) -> Rename {
     let mut rename = Rename {
-        editing: use_state(|| false),
+        phase: use_state(|| RenamePhase::Closed),
         value: use_state(String::new),
-        was_focused: use_state(|| false),
-        cancelled: use_state(|| false),
         input_id: use_a11y(),
     };
 
     use_side_effect(move || {
-        if !rename.is_editing() {
-            return;
-        }
-        if rename.input_id.is_focused() {
-            rename.was_focused.set_if_modified(true);
-        } else if *rename.was_focused.peek() {
-            if !*rename.cancelled.peek() {
-                commit(rename.value.peek().clone());
+        let phase = *rename.phase.read();
+        match phase {
+            RenamePhase::AwaitingFocus if rename.input_id.is_focused() => {
+                rename.phase.set(RenamePhase::Editing);
             }
-            rename.editing.set(false);
-            rename.was_focused.set(false);
-            rename.cancelled.set(false);
+            RenamePhase::Editing if !rename.input_id.is_focused() => {
+                let value = rename.value.peek().clone();
+                rename.phase.set(RenamePhase::Closed);
+                commit(value);
+            }
+            RenamePhase::Cancelled => rename.phase.set(RenamePhase::Closed),
+            _ => {}
         }
     });
 

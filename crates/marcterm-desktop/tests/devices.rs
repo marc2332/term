@@ -781,7 +781,8 @@ fn cancelled_device_dialog_discards_edits_and_errors() {
         "http://127.0.0.1:8787",
         "http://unused.example:8787",
     );
-    click_label(&mut runner, "Connect");
+    runner.press_key(Key::Named(NamedKey::Enter));
+    runner.sync_and_update();
     assert!(label_exists(&runner, "Enter the API key"));
     click_label(&mut runner, "Cancel");
     runner.poll_n(Duration::from_millis(10), 20);

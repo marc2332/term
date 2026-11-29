@@ -63,7 +63,7 @@ impl Component for ClientView {
         let navigation = ClientNavigation::provide();
         let context = use_hook(ClientContext::get);
         let home = navigation.is_home();
-        let (workspace, error, profiles_loading) = {
+        let (workspace, error, profiles_loading, connected) = {
             let model = context.read();
             (
                 model
@@ -72,6 +72,9 @@ impl Component for ClientView {
                     .and_then(|device| device.workspace.clone()),
                 model.error.clone(),
                 model.profiles_loading,
+                model
+                    .current()
+                    .is_some_and(|device| device.connection.is_some()),
             )
         };
         rect().expanded().child(AppBackdrop).child(
@@ -108,26 +111,15 @@ impl Component for ClientView {
                                         .center()
                                         .child("Loading saved devices…")
                                         .into_element()
+                                } else if connected && !home {
+                                    SessionHome { context }.into_element()
                                 } else {
-                                    if context
-                                        .read()
-                                        .current()
-                                        .is_some_and(|device| device.connection.is_some())
-                                        && !home
-                                    {
-                                        SessionHome { context }.into_element()
-                                    } else {
-                                        DeviceHome { context }.into_element()
-                                    }
+                                    DeviceHome { context }.into_element()
                                 }),
                         )
                         .into_element()
                 })
-                .child(
-                    rect()
-                        .layer(Layer::OverlayLevel(4))
-                        .child(DeviceDialog { context }),
-                ),
+                .child(rect().layer(Layer::OverlayLevel(4)).child(DeviceDialog)),
         )
     }
 }

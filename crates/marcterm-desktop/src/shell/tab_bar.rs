@@ -41,16 +41,13 @@ impl Component for TabBar {
         let mut tick = use_state(|| 0u32);
 
         // Update age labels every minute.
-        use_hook(move || {
-            spawn(async move {
-                loop {
-                    Timer::after(Duration::from_secs(60)).await;
-                    *tick.write() += 1;
-                }
-            });
+        use_future(move || async move {
+            loop {
+                Timer::after(Duration::from_secs(60)).await;
+                *tick.write() += 1;
+            }
         });
-
-        let (items, sidebar_collapsed) = {
+        let items = use_memo(move || {
             let _ = *tick.read();
             let state = radio.read();
             let sidebar_collapsed = *viewport.sidebar_collapsed.read();
@@ -189,9 +186,11 @@ impl Component for TabBar {
             items.extend(loose);
             items.push(SidebarItem::LooseDrop);
             (items, sidebar_collapsed)
-        };
+        });
+        let backend = use_hook(current_backend);
 
-        let has_device_picker = current_backend().is_some();
+        let has_device_picker = backend.is_some();
+        let (items, sidebar_collapsed) = items.read().clone();
         let sizes: Vec<_> = items.iter().map(SidebarItem::size).collect();
         let length = items.len();
         let list = VirtualScrollView::new_with_data(items, move |item, items| {

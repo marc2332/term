@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use freya::icons::lucide;
 use freya::prelude::*;
 use freya::radio::*;
@@ -39,8 +41,8 @@ impl ComponentOwned for TerminalSurface {
         let mut radio = use_radio(AppChannel::Tabs);
         let mut cell_size = use_state(Size2D::zero);
         let mut terminal_area = use_state(Area::zero);
-        let mut is_pressed = use_state(|| false);
         let mut click_origin = use_state(|| None::<(usize, usize)>);
+
         // Global cursor point to terminal cell, clamped to the terminal area.
         let to_cell = move |global: CursorPoint| -> Option<(f32, f32)> {
             let cell = cell_size.peek().to_f64();
@@ -85,8 +87,7 @@ impl ComponentOwned for TerminalSurface {
                     return;
                 }
                 if let Some((row, col)) = to_cell(event.global_location) {
-                    is_pressed.set(true);
-                    click_origin.set(Some((row as usize, col as usize)));
+                    click_origin.set_if_modified(Some((row as usize, col as usize)));
                     let selection_type = match EventsCombos::<()>::pressed(event.element_location) {
                         PressEventType::Double => SelectionType::Semantic,
                         PressEventType::Triple => SelectionType::Lines,
@@ -104,7 +105,8 @@ impl ComponentOwned for TerminalSurface {
                     return;
                 }
                 let global = event.global_location();
-                if !terminal_area.peek().to_f64().contains(global) && !*is_pressed.peek() {
+                if !terminal_area.peek().to_f64().contains(global) && click_origin.peek().is_none()
+                {
                     return;
                 }
                 if let Some((row, col)) = to_cell(global) {
@@ -116,21 +118,20 @@ impl ComponentOwned for TerminalSurface {
         let on_global_pointer_up = {
             let handle = handle.clone();
             move |event: Event<PointerEventData>| {
-                if !*is_pressed.peek() {
-                    return;
-                }
-                is_pressed.set(false);
                 let origin = *click_origin.peek();
+                let Some(origin) = origin else {
+                    return;
+                };
                 click_origin.set(None);
                 match to_cell(event.global_location()) {
                     Some((row, col)) => {
                         let button = to_button(event.button());
                         handle.mouse_up(row, col, button);
                         if button == TerminalMouseButton::Left
-                            && origin == Some((row as usize, col as usize))
+                            && origin == (row as usize, col as usize)
                             && let Some(url) = handle.hyperlink_at(row, col)
                         {
-                            let _ = open::that(url);
+                            Platform::get().open_url(url);
                         }
                     }
                     None => handle.release(),
@@ -138,18 +139,22 @@ impl ComponentOwned for TerminalSurface {
             }
         };
 
-        let terminal = Terminal::new(handle.clone());
-        let on_wheel = move |event: Event<WheelEventData>| {
-            if !pointer_enabled {
-                return;
-            }
-            if let Some((row, column)) = to_cell(event.global_location) {
-                handle.wheel(event.delta_y, row, column);
+        let on_wheel = {
+            let handle = handle.clone();
+            move |event: Event<WheelEventData>| {
+                if !pointer_enabled {
+                    return;
+                }
+                if let Some((row, column)) = to_cell(event.global_location) {
+                    handle.wheel(event.delta_y, row, column);
+                }
             }
         };
 
-        let terminal = terminal
-            .font_family(font_family.unwrap_or_else(|| Config::TERMINAL_FONT_FAMILY.to_owned()))
+        let terminal = Terminal::new(handle)
+            .font_family(
+                font_family.map_or(Cow::Borrowed(Config::TERMINAL_FONT_FAMILY), Cow::Owned),
+            )
             .background(background)
             .font_size(font_size)
             .on_measured(on_measured)

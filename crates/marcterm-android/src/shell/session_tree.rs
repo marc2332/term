@@ -22,8 +22,7 @@ impl Component for SessionTree {
     fn render(&self) -> impl IntoElement {
         let client = use_hook(ClientContext::get);
         let radio = use_radio(AppChannel::Tabs);
-        let rows = SessionRow::list(&radio.read());
-        let length = rows.len();
+        let rows = use_memo(move || SessionRow::list(&radio.read()));
 
         let on_session_menu = move |_| {
             let on_press = move |_| {
@@ -50,6 +49,9 @@ impl Component for SessionTree {
             RouterContext::get().push(Route::Terminal);
             AppAction::OpenPlainTab { project: None }.dispatch(radio);
         };
+
+        let rows = rows.read().clone();
+        let length = rows.len();
 
         Page::new(
             VirtualScrollView::new_with_data(rows, |item, rows: &Vec<SessionRow>| {

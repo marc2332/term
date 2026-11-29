@@ -22,6 +22,9 @@ struct Drag {
 impl ComponentOwned for SnapReveal {
     fn render(self) -> impl IntoElement {
         let mut open = self.open;
+        let theme = use_theme();
+        let grip = use_a11y();
+        let focus = use_focus(grip);
         let mut travel = use_state(|| 0_f32);
         let mut drag = use_state(|| Drag {
             swipe: SwipeTracker::new(6.),
@@ -41,52 +44,31 @@ impl ComponentOwned for SnapReveal {
                     .ease(Ease::Out)
             },
         );
-        let position = if drag.read().swipe.is_active() {
-            *offset.read()
-        } else {
+        use_side_effect(move || {
             let position = animation.get().value();
-            offset.set_if_modified(position);
-            position
-        };
-        let distance = *travel.read();
-        let opacity = if distance > 0. {
-            (1. - position / distance).clamp(0., 1.)
-        } else {
-            1.
-        };
-        let background = use_theme()
-            .read()
-            .get_var::<Color>(ColorRole::Background.key())
-            .with_af32(opacity);
-        let grip = use_a11y();
+            if !drag.peek().swipe.is_active() {
+                offset.set_if_modified(position);
+            }
+        });
 
         let header_height = self.header_height;
         let header_scroll = self.header_scroll;
+
         let on_press = move |_| {
-            let next = !*open.peek();
-            open.set(next);
+            grip.request_focus();
+            offset.set_if_modified(animation.peek().value());
+            open.toggle();
         };
 
         let on_pointer_down = move |event: Event<PointerEventData>| {
             let mut active = drag.peek().clone();
             if active.swipe.begin(&event) {
                 active.scroll_origin = header_scroll.map_or(0., |scroll| scroll.position().x);
-                active.start_offset = *offset.peek();
+                active.start_offset = animation.peek().value();
+                offset.set_if_modified(active.start_offset);
                 drag.set(active);
             }
         };
-
-        let handle = rect()
-            .width(Size::fill())
-            .height(Size::px(header_height))
-            .cross_align(Alignment::Center)
-            .a11y_id(grip)
-            .a11y_focusable(true)
-            .a11y_alt(self.label)
-            .a11y_role(AccessibilityRole::Button)
-            .on_press(on_press)
-            .on_pointer_down(on_pointer_down)
-            .child(self.header);
 
         let on_capture_global_pointer_move = move |event: Event<PointerEventData>| {
             let mut active = drag.peek().clone();
@@ -147,6 +129,23 @@ impl ComponentOwned for SnapReveal {
             travel.set_if_modified((event.area.height() - header_height).max(0.));
         };
 
+        let position = if drag.read().swipe.is_active() {
+            *offset.read()
+        } else {
+            animation.get().value()
+        };
+        let distance = *travel.read();
+        let opacity = if distance > 0. {
+            (1. - position / distance).clamp(0., 1.)
+        } else {
+            1.
+        };
+        let theme = theme.read();
+        let background = theme
+            .get_var::<Color>(ColorRole::Background.key())
+            .with_af32(opacity);
+        let focus_border = *theme.get_var::<Color>(ColorRole::BorderFocus.key());
+
         rect()
             .expanded()
             .overflow(Overflow::Clip)
@@ -175,7 +174,22 @@ impl ComponentOwned for SnapReveal {
                     .position(Position::new_absolute().top(position).left(0.))
                     .content(Content::flex())
                     .background(background)
-                    .child(handle)
+                    .child(
+                        rect()
+                            .width(Size::fill())
+                            .height(Size::px(header_height))
+                            .cross_align(Alignment::Center)
+                            .a11y_id(grip)
+                            .a11y_focusable(true)
+                            .a11y_alt(self.label)
+                            .a11y_role(AccessibilityRole::Button)
+                            .on_press(on_press)
+                            .on_pointer_down(on_pointer_down)
+                            .maybe(focus() == Focus::Keyboard, |el| {
+                                el.border(Border::new().fill(focus_border).width(2.))
+                            })
+                            .child(self.header),
+                    )
                     .child(
                         rect()
                             .width(Size::fill())

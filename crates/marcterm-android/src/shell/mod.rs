@@ -1,4 +1,5 @@
 mod add_project;
+mod device_editor;
 mod entry;
 mod navigation_bar;
 mod panel;
@@ -111,18 +112,27 @@ impl Component for ClientView {
         let environment = use_hook(ShellEnvironment::get).0;
         let route = use_route::<Route>();
         let client = use_hook(ClientContext::get);
-        let environment = environment.read();
-        use_hook(|| {
-            if let Some(back_requests) = environment.back_requests.clone() {
-                let router = RouterContext::get();
-                spawn(async move {
+        let theme = use_theme();
+        use_future(move || {
+            let back_requests = environment.peek().back_requests.clone();
+            let router = RouterContext::get();
+            async move {
+                if let Some(back_requests) = back_requests {
                     while back_requests.recv().await.is_ok() {
                         router.go_back();
                     }
-                });
+                }
             }
         });
 
+        let active = route.destination();
+
+        let on_select = {
+            let route = route.clone();
+            move |destination: NavDestination| route.select_destination(destination)
+        };
+
+        let environment = environment.read();
         let model = client.read();
         let workspace = model.current().and_then(|device| device.workspace.clone());
         let connected = model
@@ -130,11 +140,9 @@ impl Component for ClientView {
             .is_some_and(|device| device.connection.is_some());
         let keyboard_height = *environment.keyboard_height.read();
         let insets = *environment.safe_area.read();
-        let theme = use_theme();
         let bar_background = *theme
             .read()
             .get_var::<Color>(ColorRole::SurfaceTertiary.key());
-        let active = route.destination();
         let destinations: &'static [_] = if workspace.is_some()
             && (route.workspace() || active == Some(NavDestination::Settings))
         {
@@ -151,32 +159,6 @@ impl Component for ClientView {
         let outlet = PageTransition::new(Outlet::<Route>::new())
             .key(route.to_string())
             .into_element();
-        let on_select = move |destination: NavDestination| {
-            if active == Some(destination) {
-                return;
-            }
-            let router = RouterContext::get();
-            let target = destination.route();
-
-            if target == Route::Settings {
-                router.push(target);
-            } else if active == Some(NavDestination::Settings) {
-                while router.current::<Route>().destination() == Some(NavDestination::Settings)
-                    && router.can_go_back()
-                {
-                    router.go_back();
-                }
-                if router.current::<Route>().destination() != Some(destination) {
-                    router.replace(target);
-                }
-            } else if target == Route::Devices && router.can_go_back() {
-                router.go_back();
-            } else if route == Route::Devices {
-                router.push(target);
-            } else {
-                router.replace(target);
-            }
-        };
         let content = match workspace {
             Some(workspace) => ServerWorkspace {
                 workspace,
