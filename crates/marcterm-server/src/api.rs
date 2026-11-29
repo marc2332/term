@@ -9,6 +9,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::auth::Auth;
@@ -120,8 +121,32 @@ impl ServerState {
                 .iter()
                 .filter(|session| session.is_running())
                 .count();
-            tracing::info!(connected_clients, running_ptys, "Server statistics");
+            let memory_rss_mb = tokio::task::spawn_blocking(Self::memory_rss_bytes)
+                .await
+                .ok()
+                .flatten()
+                .map(|bytes| {
+                    let megabytes = bytes as f64 / 1_000_000.;
+                    (megabytes * 100.).round() / 100.
+                });
+            tracing::info!(
+                connected_clients,
+                running_ptys,
+                memory_rss_mb,
+                "Server statistics"
+            );
         }
+    }
+
+    fn memory_rss_bytes() -> Option<u64> {
+        let pid = Pid::from_u32(std::process::id());
+        let mut system = System::new();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing().without_tasks().with_memory(),
+        );
+        system.process(pid).map(sysinfo::Process::memory)
     }
 
     pub async fn shutdown(&self) {
