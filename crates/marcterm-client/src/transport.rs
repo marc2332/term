@@ -12,9 +12,9 @@ use tokio_tungstenite::tungstenite::{
     http::HeaderValue,
 };
 
-use crate::{Connection, ConnectionInner};
 use crate::transport::connection::{ConnectionAttempt, ConnectionEnd, StreamState};
 pub use crate::transport::events::{StreamCommand, StreamEvent, TerminalEvents, TerminalStream};
+use crate::{Connection, ConnectionInner};
 
 impl TerminalStream {
     pub(crate) async fn connect(
@@ -28,9 +28,7 @@ impl TerminalStream {
         let control = Connection(connection.clone()).control().await;
         tokio::spawn(async move {
             let mut first = Some(started);
-            let mut state = StreamState {
-                next_sequence: 0,
-            };
+            let mut state = StreamState { next_sequence: 0 };
             let mut delay = 1;
             let mut offer_binary = true;
             loop {
@@ -40,8 +38,13 @@ impl TerminalStream {
                 let attachment = match control.attach(session_id.clone(), observe).await {
                     Ok(attachment) => attachment,
                     Err(error) => {
-                        if let Some(started) = first.take() { let _ = started.send(Err(error)); break; }
-                        if sender.send(StreamEvent::Disconnected(error)).await.is_err() { break; }
+                        if let Some(started) = first.take() {
+                            let _ = started.send(Err(error));
+                            break;
+                        }
+                        if sender.send(StreamEvent::Disconnected(error)).await.is_err() {
+                            break;
+                        }
                         tokio::select! { _ = sender.closed() => break, _ = tokio::time::sleep(Duration::from_secs(1)) => {} }
                         continue;
                     }
@@ -72,7 +75,12 @@ impl TerminalStream {
                             })?,
                     );
                     if let Some(id) = &connection.workspace_session {
-                        request.headers_mut().insert("x-marcterm-session", id.parse().map_err(|_| WebSocketError::Io(std::io::Error::other("Invalid session ID")))?);
+                        request.headers_mut().insert(
+                            "x-marcterm-session",
+                            id.parse().map_err(|_| {
+                                WebSocketError::Io(std::io::Error::other("Invalid session ID"))
+                            })?,
+                        );
                     }
                     Ok(request)
                 });
@@ -130,7 +138,10 @@ impl TerminalStream {
                     let _ = started.send(Ok(()));
                 }
                 let attempt = ConnectionAttempt { socket, binary };
-                match attempt.run(&mut state, &receiver, &sender, &attachment).await {
+                match attempt
+                    .run(&mut state, &receiver, &sender, &attachment)
+                    .await
+                {
                     ConnectionEnd::Stopped | ConnectionEnd::Exited => break,
                     ConnectionEnd::Disconnected(error) => {
                         if sender.send(StreamEvent::Disconnected(error)).await.is_err() {

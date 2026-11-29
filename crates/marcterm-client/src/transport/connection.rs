@@ -5,8 +5,8 @@ use marcterm_protocol::{ConnectionEvent, EncodedFrame, ServerMessage, TerminalEv
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::{Error, Message};
 
-use crate::transport::{StreamCommand, StreamEvent};
 use crate::control::ControlAttachment;
+use crate::transport::{StreamCommand, StreamEvent};
 
 pub(super) struct StreamState {
     pub next_sequence: u64,
@@ -66,7 +66,9 @@ where
         replies: async_channel::Receiver<Message>,
     ) -> ConnectionEnd {
         loop {
-            let Ok(message) = replies.recv().await else { return ConnectionEnd::Stopped; };
+            let Ok(message) = replies.recv().await else {
+                return ConnectionEnd::Stopped;
+            };
             let failure = if matches!(&message, Message::Pong(_)) {
                 "Connection closed. Reconnecting…"
             } else {
@@ -184,7 +186,9 @@ where
             if events.send(event).await.is_err() {
                 return ConnectionEnd::Stopped;
             }
-            if initialized { ready.send_replace(true); }
+            if initialized {
+                ready.send_replace(true);
+            }
             // Commit replay progress after the application queue owns the event.
             if let Some(next) = committed_sequence {
                 *next_sequence = next;

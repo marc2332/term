@@ -9,9 +9,9 @@ use marcterm_protocol::BINARY_PROTOCOL;
 use serde::Deserialize;
 
 use crate::api::{ApiError, ServerState, bearer};
-use crate::workspaces::SessionState;
 use crate::control::OutputBinding;
 use crate::terminal_stream::TerminalConnection;
+use crate::workspaces::SessionState;
 
 pub(super) fn routes() -> axum::Router<ServerState> {
     axum::Router::new().route("/api/sessions/{id}/stream", axum::routing::get(stream))

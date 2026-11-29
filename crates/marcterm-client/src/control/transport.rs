@@ -42,7 +42,10 @@ impl ControlTransport {
                         .map_err(|_| "Invalid authentication token")?,
                 );
                 if let Some(id) = &workspace_session {
-                    request.headers_mut().insert("x-marcterm-session", id.parse().map_err(|_| "Invalid session ID")?);
+                    request.headers_mut().insert(
+                        "x-marcterm-session",
+                        id.parse().map_err(|_| "Invalid session ID")?,
+                    );
                 }
                 request.headers_mut().insert(
                     "sec-websocket-protocol",

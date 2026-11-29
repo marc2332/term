@@ -6,7 +6,8 @@ mod tab_id;
 mod workspace;
 pub use tab_id::TabId;
 pub use workspace::{
-    WorkspaceCommand, WorkspaceLayout, WorkspacePanel, WorkspaceProject, WorkspaceSessionInfo, WorkspaceTab,
+    WorkspaceCommand, WorkspaceLayout, WorkspacePanel, WorkspaceProject, WorkspaceSessionInfo,
+    WorkspaceTab,
 };
 
 pub use control::{

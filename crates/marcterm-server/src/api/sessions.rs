@@ -1,7 +1,7 @@
 use crate::api::{ApiError, ServerState, bearer};
 use crate::sessions::{CreateSession, SessionInfo};
-use serde::Deserialize;
 use crate::workspaces::SessionState;
+use serde::Deserialize;
 
 use axum::{
     Json,
@@ -22,9 +22,7 @@ pub(super) fn routes() -> axum::Router<ServerState> {
         )
 }
 
-pub(super) async fn list_sessions(
-    state: SessionState,
-) -> Result<Json<Vec<SessionInfo>>, ApiError> {
+pub(super) async fn list_sessions(state: SessionState) -> Result<Json<Vec<SessionInfo>>, ApiError> {
     let sessions: Vec<_> = state.sessions.lock().await.values().cloned().collect();
     let info = tokio::task::spawn_blocking(move || {
         sessions

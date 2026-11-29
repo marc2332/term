@@ -11,7 +11,7 @@ marcterm-protocol.workspace = true
 serde.workspace = true
 dirs.workspace = true
 portable-pty = "0.9"
-rio-vt = { path = "/home/marc/Projects/rio/rio-vt", default-features = false }
+rio-vt = { version = "=0.5.29", default-features = false }
 rand = "0.8"
 hex = "0.4"
 tokio = { version = "1", features = ["sync"] }

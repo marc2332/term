@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use marcterm_protocol::{ControlError, ControlEvent};
 use tokio::sync::watch;
@@ -13,7 +13,10 @@ pub(crate) struct AttachmentRegistry(Mutex<HashMap<String, Weak<Attachment>>>);
 
 impl AttachmentRegistry {
     pub fn insert(&self, attachment: &Arc<Attachment>) -> Result<(), String> {
-        let mut entries = self.0.lock().map_err(|_| "Attachment registry unavailable")?;
+        let mut entries = self
+            .0
+            .lock()
+            .map_err(|_| "Attachment registry unavailable")?;
         entries.retain(|_, entry| entry.strong_count() > 0);
         if entries.len() >= 4096 {
             return Err("Attachment limit reached".into());
@@ -24,7 +27,8 @@ impl AttachmentRegistry {
 
     pub fn bind(&self, id: &str, session_id: &str, token: &str) -> Option<Arc<Attachment>> {
         let attachment = self.0.lock().ok()?.get(id)?.upgrade()?;
-        if attachment.session.id != session_id || attachment.token.as_ref() != token
+        if attachment.session.id != session_id
+            || attachment.token.as_ref() != token
             || *attachment.stopped.borrow()
             || attachment.bound.swap(true, Ordering::AcqRel)
         {
@@ -54,24 +58,35 @@ pub(crate) struct Attachment {
 }
 
 impl Attachment {
-    pub fn new(session: Arc<Session>, token: Arc<str>, observe: bool) -> (Arc<Self>, async_channel::Receiver<TerminalWork>) {
+    pub fn new(
+        session: Arc<Session>,
+        token: Arc<str>,
+        observe: bool,
+    ) -> (Arc<Self>, async_channel::Receiver<TerminalWork>) {
         let (commands, receiver) = async_channel::bounded(32);
-        (Arc::new(Self {
-            id: format!("{:032x}", rand::random::<u128>()),
-            session, token, commands,
-            ownership: watch::channel(None).0,
-            stopped: watch::channel(false).0,
-            ready: watch::channel(false).0,
-            bound: AtomicBool::new(false),
-            gate: Mutex::new(()),
-            observe: AtomicBool::new(observe),
-        }), receiver)
+        (
+            Arc::new(Self {
+                id: format!("{:032x}", rand::random::<u128>()),
+                session,
+                token,
+                commands,
+                ownership: watch::channel(None).0,
+                stopped: watch::channel(false).0,
+                ready: watch::channel(false).0,
+                bound: AtomicBool::new(false),
+                gate: Mutex::new(()),
+                observe: AtomicBool::new(observe),
+            }),
+            receiver,
+        )
     }
 
     pub fn stop(&self) {
         if let Ok(_guard) = self.gate.lock() {
             self.stopped.send_replace(true);
-            if let Some(lease) = self.ownership.send_replace(None) { lease.revoke(); }
+            if let Some(lease) = self.ownership.send_replace(None) {
+                lease.revoke();
+            }
             self.commands.close();
         }
     }
@@ -80,26 +95,51 @@ impl Attachment {
         if *self.stopped.borrow() || !*self.ready.borrow() {
             return None;
         }
-        self.ownership.borrow().as_ref()
-            .filter(|lease| lease.generation() == generation).cloned()
+        self.ownership
+            .borrow()
+            .as_ref()
+            .filter(|lease| lease.generation() == generation)
+            .cloned()
     }
 
-    fn publish(&self, lease: Option<Arc<ControllerLease>>, request_id: Option<u64>, events: &async_channel::Sender<ControlEvent>) -> bool {
-        let Ok(_guard) = self.gate.lock() else { return false; };
-        if *self.stopped.borrow() { return false; }
+    fn publish(
+        &self,
+        lease: Option<Arc<ControllerLease>>,
+        request_id: Option<u64>,
+        events: &async_channel::Sender<ControlEvent>,
+    ) -> bool {
+        let Ok(_guard) = self.gate.lock() else {
+            return false;
+        };
+        if *self.stopped.borrow() {
+            return false;
+        }
         let generation = lease.as_ref().map(|lease| lease.generation());
         self.ownership.send_replace(lease);
-        if events.try_send(ControlEvent::TerminalControl {
-            request_id, session_id: self.session.id.clone(), attachment_id: self.id.clone(), generation,
-        }).is_err() {
+        if events
+            .try_send(ControlEvent::TerminalControl {
+                request_id,
+                session_id: self.session.id.clone(),
+                attachment_id: self.id.clone(),
+                generation,
+            })
+            .is_err()
+        {
             self.stopped.send_replace(true);
-            if let Some(lease) = self.ownership.send_replace(None) { lease.revoke(); }
+            if let Some(lease) = self.ownership.send_replace(None) {
+                lease.revoke();
+            }
             return false;
         }
         true
     }
 
-    pub async fn run(self: Arc<Self>, state: ServerState, commands: async_channel::Receiver<TerminalWork>, events: async_channel::Sender<ControlEvent>) {
+    pub async fn run(
+        self: Arc<Self>,
+        state: ServerState,
+        commands: async_channel::Receiver<TerminalWork>,
+        events: async_channel::Sender<ControlEvent>,
+    ) {
         let mut stopped = self.stopped.subscribe();
         let mut ready = self.ready.subscribe();
         let mut changes = self.session.control_changes();
@@ -160,7 +200,10 @@ impl Attachment {
             }
         }.await;
         self.stop();
-        let _ = events.try_send(ControlEvent::TerminalDetached { request_id: 0, attachment_id: self.id.clone() });
+        let _ = events.try_send(ControlEvent::TerminalDetached {
+            request_id: 0,
+            attachment_id: self.id.clone(),
+        });
     }
 }
 

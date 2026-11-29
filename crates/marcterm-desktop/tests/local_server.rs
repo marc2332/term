@@ -111,7 +111,9 @@ fn managed_local_server_is_private_unique_and_keeps_sessions_after_logout() {
             Some(&local.id),
         ))
         .unwrap();
-    let workspace = runtime.block_on(connection.create_workspace_session("Local test")).unwrap();
+    let workspace = runtime
+        .block_on(connection.create_workspace_session("Local test"))
+        .unwrap();
     let connection = connection.for_workspace_session(&workspace.id).unwrap();
     let session = runtime.block_on(connection.create_session(None)).unwrap();
     runtime.block_on(connection.logout()).unwrap();
@@ -121,7 +123,9 @@ fn managed_local_server_is_private_unique_and_keeps_sessions_after_logout() {
             &local.api_key,
             Some(&local.id),
         ))
-        .unwrap().for_workspace_session(&workspace.id).unwrap();
+        .unwrap()
+        .for_workspace_session(&workspace.id)
+        .unwrap();
     let sessions = runtime.block_on(connection.sessions()).unwrap();
     assert!(sessions.iter().any(|existing| existing.id == session.id));
 
@@ -175,7 +179,10 @@ fn fresh_local_server_panels_start_at_the_requested_size_without_blank_history()
         let connection = Connection::connect(&local.endpoint, &local.api_key, Some(&local.id))
             .await
             .unwrap();
-        let workspace = connection.create_workspace_session("Viewport test").await.unwrap();
+        let workspace = connection
+            .create_workspace_session("Viewport test")
+            .await
+            .unwrap();
         let connection = connection.for_workspace_session(&workspace.id).unwrap();
         for (rows, columns) in [(48, 95), (24, 47)] {
             let session = connection

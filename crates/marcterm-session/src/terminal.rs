@@ -32,13 +32,12 @@ impl TerminalState {
     }
 
     pub(crate) fn resize(&mut self, rows: u16, columns: u16) {
-        self.processor.stop_sync(&mut self.terminal);
         self.terminal
             .resize(CrosswordsSize::new(usize::from(columns), usize::from(rows)));
     }
 
     pub(crate) fn snapshot(&mut self) -> Vec<u8> {
-        self.processor.stop_sync(&mut self.terminal);
+        self.terminal.end_sync_update();
         let mode = self.terminal.mode();
         let mut data = b"\x1bc".to_vec();
         if mode.contains(Mode::ALT_SCREEN) {

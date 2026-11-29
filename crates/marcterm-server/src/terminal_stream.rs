@@ -76,9 +76,13 @@ impl TerminalConnection {
         };
         let (ownership, controlling) = if let Some(binding) = &self.binding {
             (binding.0.ownership.clone(), binding.0.ownership.subscribe())
-        } else { watch::channel(lease) };
+        } else {
+            watch::channel(lease)
+        };
         let (_stop, mut stopped) = watch::channel(false);
-        if let Some(binding) = &self.binding { stopped = binding.0.stopped.subscribe(); }
+        if let Some(binding) = &self.binding {
+            stopped = binding.0.stopped.subscribe();
+        }
         let (ready, initialized) = watch::channel(false);
         let (last_received, activity) = watch::channel(Instant::now());
         let (protocol, replies) = async_channel::bounded(8);
@@ -109,7 +113,9 @@ impl TerminalConnection {
                 _ = stopped.changed() => None,
             }
         };
-        if let Some(binding) = &self.binding { binding.0.stop(); }
+        if let Some(binding) = &self.binding {
+            binding.0.stop();
+        }
         ownership.send_replace(None);
         let frame = reason.map(|reason| CloseFrame {
             code: 1013,

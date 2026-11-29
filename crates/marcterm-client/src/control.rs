@@ -48,12 +48,21 @@ pub(super) struct Outbound {
 }
 
 impl ControlHandle {
-    pub(crate) fn start(endpoint: String, token: String, workspace_session: Option<String>) -> Self {
+    pub(crate) fn start(
+        endpoint: String,
+        token: String,
+        workspace_session: Option<String>,
+    ) -> Self {
         let (commands, receiver) = async_channel::bounded(128);
         let (state, changes) = watch::channel(ControlState::default());
         let (stop, stopped) = watch::channel(false);
         tokio::spawn(ControlTransport::run(
-            endpoint, token, workspace_session, receiver, state, stopped,
+            endpoint,
+            token,
+            workspace_session,
+            receiver,
+            state,
+            stopped,
         ));
         Self(Arc::new(ControlInner {
             commands,

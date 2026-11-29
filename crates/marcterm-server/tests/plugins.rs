@@ -40,10 +40,19 @@ impl PluginFixture {
             token,
             workspace_id: String::new(),
         };
-        let (_, sessions) = fixture.request("GET", "/api/workspaces", &fixture.token, Value::Null).await;
+        let (_, sessions) = fixture
+            .request("GET", "/api/workspaces", &fixture.token, Value::Null)
+            .await;
         fixture.workspace_id = match sessions[0]["id"].as_str() {
             Some(id) => id.to_owned(),
-            None => fixture.state.create_workspace_session("Plugin test").await.unwrap().id,
+            None => {
+                fixture
+                    .state
+                    .create_workspace_session("Plugin test")
+                    .await
+                    .unwrap()
+                    .id
+            }
         };
         fixture
     }
@@ -592,7 +601,13 @@ end }
 "#,
     );
     let fixture = PluginFixture::start(data.path(), root.path()).await;
-    std::fs::create_dir_all(data.path().join("session-workspaces").join(&fixture.workspace_id).join("layout.json")).unwrap();
+    std::fs::create_dir_all(
+        data.path()
+            .join("session-workspaces")
+            .join(&fixture.workspace_id)
+            .join("layout.json"),
+    )
+    .unwrap();
     let (status, _) = fixture
         .request(
             "POST",
@@ -616,7 +631,10 @@ async fn explicit_invalid_plugin_directory_and_corrupt_workspace_fail_startup() 
             .await
             .is_err()
     );
-    let session = state.create_workspace_session("Corrupt test").await.unwrap();
+    let session = state
+        .create_workspace_session("Corrupt test")
+        .await
+        .unwrap();
     let workspace = data.path().join("session-workspaces").join(session.id);
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::write(workspace.join("layout.json"), "broken").unwrap();

@@ -61,18 +61,35 @@ impl StreamFixture {
                 .await
                 .unwrap();
         });
-        let created: Value = reqwest::Client::new().post(format!("http://{address}/api/sessions"))
-            .bearer_auth(&token).header("x-marcterm-session", &workspace.id)
+        let created: Value = reqwest::Client::new()
+            .post(format!("http://{address}/api/sessions"))
+            .bearer_auth(&token)
+            .header("x-marcterm-session", &workspace.id)
             .json(&json!({"shell": "sh", "cwd": directory.path(), "rows": 24, "columns": 80}))
-            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
-        let session = state.sessions.lock().await.get(created["id"].as_str().unwrap()).unwrap().clone();
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let session = state
+            .sessions
+            .lock()
+            .await
+            .get(created["id"].as_str().unwrap())
+            .unwrap()
+            .clone();
         let mut request = format!("ws://{address}/api/sessions/{}/stream", session.id)
             .into_client_request()
             .unwrap();
         request
             .headers_mut()
             .insert("authorization", format!("Bearer {token}").parse().unwrap());
-        request.headers_mut().insert("x-marcterm-session", workspace.id.parse().unwrap());
+        request
+            .headers_mut()
+            .insert("x-marcterm-session", workspace.id.parse().unwrap());
         if binary {
             request.headers_mut().insert(
                 "sec-websocket-protocol",
