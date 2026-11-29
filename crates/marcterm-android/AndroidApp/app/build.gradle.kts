@@ -45,6 +45,10 @@ android {
     }
 }
 
+dependencies {
+    implementation(project(":freya-android"))
+}
+
 val buildRustLibrary by tasks.registering(Exec::class) {
     var hostToolchainDirectory: File? = null
     workingDir(rootProject.projectDir.parentFile)

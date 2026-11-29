@@ -1855,6 +1855,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "freya-android-host"
+version = "0.6.3"
+dependencies = [
+ "android-activity",
+ "async-channel",
+ "jni 0.22.4",
+]
+
+[[package]]
 name = "freya-animation"
 version = "0.6.0-alpha.2"
 source = "git+https://github.com/freya-rs/freya?rev=4bdd1fbf4f4e4d85b1fbe050288982264328fab6#4bdd1fbf4f4e4d85b1fbe050288982264328fab6"
@@ -1945,6 +1954,7 @@ name = "freya-drag-sheet"
 version = "0.6.3"
 dependencies = [
  "freya",
+ "freya-gestures",
  "freya-testing",
 ]
 
@@ -1968,6 +1978,15 @@ version = "0.6.0-alpha.2"
 source = "git+https://github.com/freya-rs/freya?rev=4bdd1fbf4f4e4d85b1fbe050288982264328fab6#4bdd1fbf4f4e4d85b1fbe050288982264328fab6"
 dependencies = [
  "freya-skia-safe",
+]
+
+[[package]]
+name = "freya-gestures"
+version = "0.6.3"
+dependencies = [
+ "async-io",
+ "freya",
+ "freya-testing",
 ]
 
 [[package]]
@@ -2009,6 +2028,13 @@ dependencies = [
  "freya-engine",
  "freya-winit",
  "tracing",
+]
+
+[[package]]
+name = "freya-page"
+version = "0.6.3"
+dependencies = [
+ "freya",
 ]
 
 [[package]]
@@ -4132,11 +4158,21 @@ dependencies = [
 name = "marcterm-android"
 version = "0.6.3"
 dependencies = [
- "async-io",
+ "async-channel",
+ "axum",
  "freya",
+ "freya-android-host",
+ "freya-gestures",
  "freya-metrics-plugin",
- "jni 0.22.4",
+ "freya-page",
+ "freya-testing",
+ "keyring-core",
+ "marcterm-client",
+ "marcterm-secrets",
+ "marcterm-server",
  "marcterm-ui",
+ "serde_json",
+ "tempfile",
  "tokio",
  "winit",
 ]
@@ -4164,13 +4200,26 @@ dependencies = [
 name = "marcterm-desktop"
 version = "0.6.3"
 dependencies = [
+ "async-channel",
+ "async-io",
+ "axum",
+ "blocking",
  "clap",
+ "dirs",
  "freya",
+ "freya-gestures",
  "freya-metrics-plugin",
+ "freya-testing",
+ "futures",
+ "keyring-core",
+ "marcterm-android",
  "marcterm-client",
+ "marcterm-projects",
+ "marcterm-protocol",
  "marcterm-secrets",
  "marcterm-server",
  "marcterm-ui",
+ "open",
  "rio-vt 0.5.29",
  "serde_json",
  "tempfile",
@@ -4271,20 +4320,15 @@ dependencies = [
  "async-channel",
  "async-fs",
  "async-io",
- "axum",
  "blocking",
  "dirs",
  "freya",
- "freya-drag-sheet",
  "freya-metrics-plugin",
- "freya-testing",
  "futures",
- "keyring-core",
  "marcterm-client",
  "marcterm-projects",
  "marcterm-protocol",
  "marcterm-secrets",
- "marcterm-server",
  "open",
  "rio-vt 0.5.29",
  "serde",

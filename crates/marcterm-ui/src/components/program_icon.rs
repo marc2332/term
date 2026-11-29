@@ -41,7 +41,7 @@ impl ProgramIcon {
         }
     }
 
-    pub(crate) fn from_terminal(handle: &TerminalHandle) -> Self {
+    pub fn from_terminal(handle: &TerminalHandle) -> Self {
         Self::from_title(&handle.term().title)
     }
 

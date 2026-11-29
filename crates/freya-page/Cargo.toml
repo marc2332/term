@@ -1,0 +1,11 @@
+[package]
+name = "freya-page"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A header, body, and footer frame for Freya"
+publish = false
+
+[dependencies]
+freya.workspace = true

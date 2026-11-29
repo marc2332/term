@@ -1,8 +1,6 @@
 use freya::prelude::*;
 
-use crate::MobileLayout;
-
-pub(crate) struct AppTheme;
+pub struct AppTheme;
 
 impl AppTheme {
     pub fn device_accent(index: usize) -> Color {
@@ -18,6 +16,8 @@ impl AppTheme {
         ];
         ACCENTS[index % ACCENTS.len()]
     }
+
+    pub(crate) const BACKDROP: &str = "marcterm.backdrop";
 
     pub fn dark() -> Theme {
         use ColorRole::*;
@@ -56,25 +56,20 @@ impl AppTheme {
             theme.set_var(role.key(), color);
         }
 
-        let mobile = MobileLayout::get().0;
-        TypographyScale {
-            base_size: if mobile { 16. } else { 14. },
-            title: TypographySize::Relative(2.),
-            subtitle: TypographySize::Relative(1.3),
-            ..TypographyScale::default()
-        }
-        .apply_to(&mut theme.variables);
-
-        if mobile {
-            Density { factor: 1.75 }.apply_to(&mut theme.variables);
-            CornerRadiusScale {
-                base_radius: 10.,
-                ..CornerRadiusScale::default()
-            }
-            .apply_to(&mut theme.variables);
-        }
-
+        let backdrop = LinearGradient::new()
+            .dither(true)
+            .angle(315.)
+            .stop((*theme.get_var::<Color>(TextInverse.key()) * 0.8, 0.))
+            .stop((*theme.get_var::<Color>(Background.key()), 50.))
+            .stop((*theme.get_var::<Color>(SurfaceSecondary.key()), 100.));
+        theme.set_var(Self::BACKDROP, Fill::from(backdrop));
         theme.set_var("marcterm.control_hover", Color::from_argb(120, 80, 78, 86));
+        theme.set_var(
+            "marcterm.select_background",
+            Color::from_argb(110, 62, 60, 66),
+        );
+        theme.set_var("marcterm.popup_background", Color::from_rgb(24, 24, 28));
+
         for (key, border_fill) in [
             ("button", Color::TRANSPARENT.into()),
             ("flat_button", Color::TRANSPARENT.into()),
@@ -95,7 +90,7 @@ impl AppTheme {
             theme.set_theme(
                 "select",
                 SelectThemePreference {
-                    background_button: Color::from_argb(110, 62, 60, 66).into(),
+                    background_button: Preference::Reference("marcterm.select_background"),
                     hover_background: Preference::Reference("marcterm.control_hover"),
                     ..select
                 },
@@ -105,23 +100,24 @@ impl AppTheme {
             theme.set_theme(
                 "popup",
                 PopupThemePreference {
-                    background: Color::from_rgb(24, 24, 28).into(),
+                    background: Preference::Reference("marcterm.popup_background"),
                     color: Preference::Reference(TextPrimary.key()),
                     ..popup
                 },
             );
         }
-        theme.set_theme(
-            "tooltip",
-            TooltipThemePreference {
-                background: Preference::Reference(SurfaceTertiary.key()),
-                color: Preference::Reference(TextPrimary.key()),
-                border_fill: Preference::Reference(Border.key()),
-                font_size: Preference::Reference(TextRole::Control.key()),
-                padding: PaddingRole::TIGHT_WIDE.into(),
-                corner_radius: Preference::Reference(CornerRadiusRole::Md.key()),
-            },
-        );
+        if let Some(tooltip) = theme
+            .get_theme::<TooltipThemePreference>("tooltip")
+            .cloned()
+        {
+            theme.set_theme(
+                "tooltip",
+                TooltipThemePreference {
+                    border_fill: Preference::Reference(Border.key()),
+                    ..tooltip
+                },
+            );
+        }
         theme.set_theme(
             "resizable_handle",
             ResizableHandleThemePreference {
@@ -130,6 +126,63 @@ impl AppTheme {
                 corner_radius: CornerRadius::new_all(0.).into(),
             },
         );
+        theme
+    }
+
+    pub fn touch() -> Theme {
+        use ColorRole::*;
+
+        const BACKGROUND: Color = Color::from_rgb(31, 31, 31);
+        const SURFACE: Color = Color::from_rgb(57, 57, 57);
+        const TEXT: Color = Color::from_rgb(226, 226, 226);
+        const DIMMED_TEXT: Color = Color::from_rgb(198, 198, 198);
+
+        let mut theme = Self::dark();
+        for (role, color) in [
+            (Primary, TEXT),
+            (Secondary, DIMMED_TEXT),
+            (Tertiary, Color::from_rgb(174, 174, 174)),
+            (Background, BACKGROUND),
+            (SurfacePrimary, SURFACE),
+            (SurfaceSecondary, Color::from_rgb(68, 68, 68)),
+            (SurfaceTertiary, Color::from_rgb(39, 39, 39)),
+            (SurfaceInverse, TEXT),
+            (SurfaceInverseSecondary, DIMMED_TEXT),
+            (SurfaceInverseTertiary, Color::from_rgb(174, 174, 174)),
+            (Border, Color::from_rgb(77, 77, 77)),
+            (BorderFocus, Color::from_rgb(142, 142, 142)),
+            (BorderDisabled, Color::from_rgb(48, 48, 48)),
+            (TextPrimary, TEXT),
+            (TextSecondary, DIMMED_TEXT),
+            (TextPlaceholder, Color::from_rgb(158, 158, 158)),
+            (TextInverse, BACKGROUND),
+            (TextHighlight, Color::from_rgb(80, 80, 80)),
+            (Focus, Color::from_rgb(68, 68, 68)),
+            (Active, Color::from_rgb(80, 80, 80)),
+            (Disabled, Color::from_rgb(48, 48, 48)),
+            (Overlay, Color::from_argb(160, 18, 18, 18)),
+            (Shadow, Color::from_argb(100, 10, 10, 10)),
+        ] {
+            theme.set_var(role.key(), color);
+        }
+        theme.set_var(Self::BACKDROP, Fill::from(BACKGROUND));
+        theme.set_var("marcterm.navigation_accent", Color::from_rgb(145, 165, 220));
+        theme.set_var("marcterm.control_hover", Color::from_argb(120, 86, 86, 86));
+        theme.set_var("marcterm.select_background", SURFACE);
+        theme.set_var("marcterm.popup_background", SURFACE);
+
+        TypographyScale {
+            base_size: 17.,
+            ..TypographyScale::default()
+        }
+        .apply_to(&mut theme.variables);
+
+        Density { factor: 1.15 }.apply_to(&mut theme.variables);
+        CornerRadiusScale {
+            base_radius: 10.,
+            ..CornerRadiusScale::default()
+        }
+        .apply_to(&mut theme.variables);
         theme
     }
 }

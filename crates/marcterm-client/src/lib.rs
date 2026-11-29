@@ -31,15 +31,7 @@ pub struct SessionInfo {
     pub next_sequence: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct WorkspaceSessionInfo {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub saved_at: u64,
-    #[serde(default)]
-    pub projects: Vec<PathBuf>,
-}
+pub use marcterm_protocol::WorkspaceSessionInfo;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct PluginInfo {

@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 freya.workspace = true
+freya-gestures.workspace = true
 
 [dev-dependencies]
 freya-testing.workspace = true

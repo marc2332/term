@@ -6,14 +6,14 @@ pub use marcterm_protocol::TabId;
 pub use reducer::AppAction;
 pub(crate) use workspace::{PendingSplit, WorkspaceClient};
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use freya::prelude::{
-    AccessibilityId, AccessibilityIdExt, Clipboard, TaskHandle, UseId, WritableUtils,
-    spawn_in_window,
+    AccessibilityId, AccessibilityIdExt, Clipboard, TaskHandle, UseId, spawn_in_window,
 };
 use freya::radio::{Radio, RadioChannel, RadioStation};
 use freya::terminal::*;
@@ -22,7 +22,6 @@ use rio_vt::event::{ProgressReport, ProgressState};
 use serde::{Deserialize, Serialize};
 
 use crate::ProgramIcon;
-use crate::components::app::WorkspaceViewport;
 use crate::session::{ProjectPrefs, RecentProject};
 use crate::terminal_events::PanelEvents;
 use crate::workspace::{WorkspaceBackend, attach_terminal, terminal};
@@ -132,7 +131,6 @@ pub struct WorktreeEntry {
 
 #[derive(Clone, PartialEq)]
 pub enum Modal {
-    Settings,
     AddProject,
     ConfirmCloseProject(ProjectId),
     ConfirmArchive {
@@ -536,19 +534,10 @@ impl Tab {
         self.project == container && self.group.as_deref() == Some(group)
     }
 
-    /// Make `panel` the active one, reporting the focus change to both programs.
     pub fn activate_panel(&mut self, panel: AccessibilityId) {
-        panel.request_focus();
-        if self.active_panel == panel {
-            return;
-        }
-        if let Some(old) = self.panels.handle(self.active_panel) {
-            old.focus_changed(false);
-        }
-        self.active_panel = panel;
-        self.update_title_from_active_panel();
-        if let Some(new) = self.panels.handle(panel) {
-            new.focus_changed(true);
+        if self.active_panel != panel && self.panels.handle(panel).is_some() {
+            self.active_panel = panel;
+            self.update_title_from_active_panel();
         }
     }
 
@@ -567,9 +556,9 @@ pub struct AppState {
     pub tabs: Vec<Tab>,
     pub active_tab: usize,
     pub projects: Vec<Project>,
+    pub(crate) only_active_worktrees_by_default: bool,
     pub font_size: f32,
     pub font_family: Option<String>,
-    pub sidebar_collapsed: bool,
     pub modal: Option<Modal>,
     pub notice: Option<String>,
     /// Panels whose shell process ended on its own (not persisted).
@@ -589,9 +578,9 @@ impl AppState {
             tabs: vec![],
             active_tab: 0,
             projects: vec![],
+            only_active_worktrees_by_default: false,
             font_size,
             font_family,
-            sidebar_collapsed: false,
             modal: None,
             notice: None,
             exited_panels: HashSet::new(),
@@ -608,6 +597,12 @@ impl AppState {
 
     pub fn project_mut(&mut self, id: ProjectId) -> Option<&mut Project> {
         self.projects.iter_mut().find(|p| p.id == id)
+    }
+
+    pub fn toggle_project_collapsed(&mut self, id: ProjectId) {
+        if let Some(project) = self.project_mut(id) {
+            project.collapsed = !project.collapsed;
+        }
     }
 
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
@@ -639,7 +634,7 @@ impl AppState {
             pending_branches: HashSet::new(),
             branch_generation: 0,
             groups: prefs.groups,
-            only_active_worktrees: false,
+            only_active_worktrees: self.only_active_worktrees_by_default,
             refresh_generation: 0,
         });
         id
@@ -995,6 +990,21 @@ impl AppState {
 
     /// The project's existing worktrees and any tabs awaiting metadata refresh.
     pub fn worktree_entries(&self, project: &Project) -> Vec<WorktreeEntry> {
+        let mut entries = Vec::new();
+        self.visit_worktree_entries(project, |worktree, tab| {
+            entries.push(WorktreeEntry {
+                worktree: worktree.into_owned(),
+                tab,
+            });
+        });
+        entries
+    }
+
+    fn visit_worktree_entries(
+        &self,
+        project: &Project,
+        mut visit: impl FnMut(Cow<'_, Worktree>, Option<TabId>),
+    ) {
         let filter = self
             .worktree_filters
             .get(&project.id)
@@ -1009,38 +1019,42 @@ impl AppState {
                     .as_ref()
                     .is_some_and(|branch| branch.to_lowercase().contains(&filter))
         };
-        let mut entries: Vec<WorktreeEntry> = Vec::new();
+        let project_tabs = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.project == Some(project.id));
+        let mut open_paths = HashMap::new();
+        for tab in project_tabs.clone() {
+            if let Some(path) = tab.worktree.as_deref() {
+                open_paths.entry(path).or_insert(tab.id);
+            }
+        }
+
+        let mut known_paths = HashSet::new();
         for worktree in &project.worktrees {
+            let tab = open_paths.get(worktree.path.as_path()).copied();
+            if tab.is_some() {
+                known_paths.insert(worktree.path.as_path());
+            }
             if hidden(worktree) {
                 continue;
             }
-            let tab = self
-                .tab_for_worktree(project.id, &worktree.path)
-                .map(|t| t.id);
             if project.only_active_worktrees && !project.filtering && tab.is_none() {
                 continue;
             }
-            entries.push(WorktreeEntry {
-                worktree: worktree.clone(),
-                tab,
-            });
+            visit(Cow::Borrowed(worktree), tab);
         }
-        for tab in &self.tabs {
-            if tab.project == Some(project.id)
-                && let Some(path) = &tab.worktree
-                && !project.worktrees.iter().any(|wt| &wt.path == path)
+        for tab in project_tabs {
+            if let Some(path) = &tab.worktree
+                && !known_paths.contains(path.as_path())
             {
                 let worktree = Worktree::placeholder(path.clone());
                 if hidden(&worktree) {
                     continue;
                 }
-                entries.push(WorktreeEntry {
-                    worktree,
-                    tab: Some(tab.id),
-                });
+                visit(Cow::Owned(worktree), Some(tab.id));
             }
         }
-        entries
     }
 
     /// Close a project and all of its tabs. Never touches the disk.
@@ -1060,7 +1074,6 @@ impl AppState {
         self.active_tab = active_id
             .and_then(|id| self.tabs.iter().position(|t| t.id == id))
             .unwrap_or_else(|| self.tabs.len().saturating_sub(1));
-        self.focus_active_panel();
     }
 
     pub fn tab_for_worktree(&self, project: ProjectId, path: &Path) -> Option<&Tab> {
@@ -1069,15 +1082,8 @@ impl AppState {
             .find(|t| t.project == Some(project) && t.worktree.as_deref() == Some(path))
     }
 
-    pub fn toggle_sidebar(&mut self) {
-        self.sidebar_collapsed = !self.sidebar_collapsed;
-    }
-
     pub fn close_modal(&mut self) {
         self.modal = None;
-
-        #[cfg(not(any(target_os = "android", feature = "simulate-android")))]
-        self.focus_active_panel();
     }
 
     pub fn active_tab(&self) -> Option<&Tab> {
@@ -1126,11 +1132,9 @@ impl AppState {
             .handle(panel_id)
             .cloned()
             .ok_or(TerminalError::Closed)?;
-        self.unfocus_active_panel();
         self.tabs.push(tab);
         self.active_tab = self.tabs.len() - 1;
         self.workspace_open = true;
-        self.focus_active_panel();
         Ok((tab_id, panel_id, handle))
     }
 
@@ -1142,9 +1146,6 @@ impl AppState {
 
     pub fn close_tab_by_id(&mut self, tab_id: TabId) {
         if let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) {
-            if index == self.active_tab {
-                self.unfocus_active_panel();
-            }
             for leaf in self.tabs[index].panels.leaves() {
                 self.exited_panels.remove(&leaf);
             }
@@ -1154,34 +1155,6 @@ impl AppState {
             } else if self.active_tab >= self.tabs.len() {
                 self.active_tab = self.tabs.len().saturating_sub(1);
             }
-            self.focus_active_panel();
-        }
-    }
-
-    pub fn focus_active_panel(&self) {
-        if !self.workspace_open {
-            return;
-        }
-        if let Some(viewport) = WorkspaceViewport::try_get()
-            && viewport.compact
-        {
-            let mut drawer = viewport.drawer;
-            drawer.set_if_modified(false);
-        }
-        if let Some(tab) = self.active_tab() {
-            tab.active_panel.request_focus();
-            if let Some(handle) = tab.panels.handle(tab.active_panel) {
-                handle.focus_changed(true);
-            }
-        }
-    }
-
-    /// Report the active panel's program as unfocused, before switching away from it.
-    fn unfocus_active_panel(&self) {
-        if let Some(tab) = self.active_tab()
-            && let Some(handle) = tab.panels.handle(tab.active_panel)
-        {
-            handle.focus_changed(false);
         }
     }
 
@@ -1198,11 +1171,7 @@ impl AppState {
     pub fn switch_to_tab(&mut self, tab_id: TabId) {
         if let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) {
             self.workspace_open = true;
-            if idx != self.active_tab {
-                self.unfocus_active_panel();
-            }
             self.active_tab = idx;
-            self.focus_active_panel();
         }
     }
 
@@ -1210,7 +1179,7 @@ impl AppState {
     pub fn display_order(&self) -> Vec<TabId> {
         let mut order = Vec::with_capacity(self.tabs.len());
         for project in &self.projects {
-            order.extend(self.worktree_entries(project).iter().filter_map(|e| e.tab));
+            self.visit_worktree_entries(project, |_, tab| order.extend(tab));
             order.extend(
                 self.tabs
                     .iter()
@@ -1352,7 +1321,6 @@ impl AppState {
                 },
             );
         }
-        self.unfocus_active_panel();
         let tab = self.active_tab_mut().ok_or(TerminalError::Closed)?;
         let current = Box::new(PanelNode::Leaf(
             tab.active_panel,
@@ -1802,10 +1770,6 @@ impl AppState {
                     .iter()
                     .position(|saved| saved.root == project.root)
             });
-            let current_active = state.active_tab().map(|tab| (tab.id, tab.active_panel));
-            if current_active != previous_active {
-                state.focus_active_panel();
-            }
         }
         for project_id in added_projects {
             Self::refresh_worktrees(station, project_id, false);

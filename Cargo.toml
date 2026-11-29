@@ -1,6 +1,9 @@
 [workspace]
 members = [
+  "crates/freya-android",
   "crates/freya-drag-sheet",
+  "crates/freya-gestures",
+  "crates/freya-page",
   "crates/marcterm-desktop",
   "crates/marcterm-android",
   "crates/marcterm-server",
@@ -22,7 +25,10 @@ license = "MIT"
 repository = "https://github.com/marc2332/marcterm"
 
 [workspace.dependencies]
+freya-android-host = { path = "crates/freya-android" }
 freya-drag-sheet = { path = "crates/freya-drag-sheet" }
+freya-gestures = { path = "crates/freya-gestures" }
+freya-page = { path = "crates/freya-page" }
 marcterm-vm = { path = "crates/marcterm-vm", version = "0.6.3" }
 marcterm-protocol = { path = "crates/marcterm-protocol", version = "0.6.3" }
 marcterm-session = { path = "crates/marcterm-session", version = "0.6.3" }

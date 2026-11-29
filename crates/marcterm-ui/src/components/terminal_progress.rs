@@ -3,7 +3,7 @@ use freya::prelude::*;
 use rio_vt::event::{ProgressReport, ProgressState};
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct TerminalProgress {
+pub struct TerminalProgress {
     pub report: ProgressReport,
 }
 

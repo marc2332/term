@@ -29,23 +29,27 @@ impl Component for PluginsView {
                     .max_lines(3),
             )
             .child(match &*plugins.state().read() {
-                FutureState::Pending | FutureState::Loading => {
-                    label().text("Loading plugins…").into_element()
-                }
-                FutureState::Fulfilled(Err(error)) => rect()
-                    .spacing(12.)
-                    .child(
-                        label()
-                            .text(format!("Unable to load plugins: {error}"))
-                            .max_lines(5)
-                            .color(*theme.get_var::<Color>(ColorRole::Error.key())),
-                    )
-                    .child(
-                        Button::new()
-                            .on_press(move |_| plugins.start())
-                            .child("Retry"),
-                    )
+                FutureState::Pending | FutureState::Loading => rect()
+                    .horizontal()
+                    .cross_align(Alignment::Center)
+                    .spacing(8.)
+                    .child(CircularLoader::new())
+                    .child("Loading plugins…")
                     .into_element(),
+                FutureState::Fulfilled(Err(error)) => {
+                    let on_press = move |_| plugins.start();
+
+                    rect()
+                        .spacing(12.)
+                        .child(
+                            label()
+                                .text(format!("Unable to load plugins: {error}"))
+                                .max_lines(5)
+                                .color(*theme.get_var::<Color>(ColorRole::Error.key())),
+                        )
+                        .child(Button::new().on_press(on_press).child("Retry"))
+                        .into_element()
+                }
                 FutureState::Fulfilled(Ok(plugins)) => rect()
                     .width(Size::fill())
                     .spacing(10.)
@@ -54,7 +58,7 @@ impl Component for PluginsView {
                     })
                     .children(plugins.iter().map(|plugin| {
                         rect()
-                            .key(plugin.id.clone())
+                            .key(&plugin.id)
                             .width(Size::fill())
                             .a11y_alt(format!("Plugin {}", plugin.id))
                             .content(Content::flex())

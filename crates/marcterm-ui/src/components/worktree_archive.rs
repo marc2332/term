@@ -17,10 +17,24 @@ impl Component for WorktreeArchiveModal {
         let mut radio = use_radio(AppChannel::Tabs);
         let project = self.project;
         let paths = self.paths.clone();
+        let on_press = move |_| {
+            radio.write().close_modal();
+            AppAction::RemoveWorktrees {
+                project,
+                paths: paths.clone(),
+                force: true,
+            }
+            .dispatch(radio);
+        };
+
+        let on_cancel = move |_| radio.write().close_modal();
+
+        let on_close_request = move |_| radio.write().close_modal();
+
         Popup::new()
             .width(Size::window_percent(90.))
             .max_width(Size::px(560.))
-            .on_close_request(move |_| radio.write().close_modal())
+            .on_close_request(on_close_request)
             .child(PopupTitle::new("Archive worktrees with changes?".to_string()))
             .child(PopupContent::new().child(
                 rect().spacing(12.)
@@ -33,11 +47,8 @@ impl Component for WorktreeArchiveModal {
                     )),
             ))
             .child(PopupButtons::new()
-                .child(Button::new().on_press(move |_| radio.write().close_modal()).child("Cancel"))
-                .child(Button::new().filled().on_press(move |_| {
-                    radio.write().close_modal();
-                    AppAction::RemoveWorktrees { project, paths: paths.clone(), force: true }.dispatch(radio);
-                }).child("Archive and discard changes")),
+                .child(Button::new().on_press(on_cancel).child("Cancel"))
+                .child(Button::new().filled().on_press(on_press).child("Archive and discard changes")),
             )
     }
 }

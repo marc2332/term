@@ -1,38 +1,19 @@
-mod device_dialog;
-mod device_home;
-mod device_switcher;
+mod device_form;
 mod sessions;
 
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use futures::future::{Either, select};
-
 use freya::prelude::*;
+use futures::future::{Either, select};
 use marcterm_client::{Connection, WorkspaceSessionInfo};
 use marcterm_secrets::{ExposeSecret, SecretString, Secrets};
-use sessions::SessionHome;
 
-use crate::components::app::AppBackdrop;
-use crate::components::titlebar::Titlebar;
-use crate::theme::AppTheme;
-use crate::workspace::{ServerWorkspace, WorkspaceContext};
-use crate::{ANDROID_BOTTOM_PADDING, DeviceProfile, PAGE_PADDING};
-use device_dialog::DeviceDialog;
-use device_home::DeviceHome;
-pub use device_switcher::DevicePicker;
+use crate::DeviceProfile;
+use crate::workspace::WorkspaceContext;
 
-#[derive(Clone)]
-pub struct LocalServerLauncher(
-    pub std::sync::Arc<dyn Fn() -> Result<(DeviceProfile, SecretString), String> + Send + Sync>,
-);
-
-impl LocalServerLauncher {
-    pub fn get() -> Option<Self> {
-        try_consume_context()
-    }
-}
+pub use device_form::DeviceForm;
 
 struct ConnectedDevice {
     profile: DeviceProfile,
@@ -75,32 +56,29 @@ pub struct ClientDevice {
 
 pub struct ClientModel {
     pub devices: Vec<ClientDevice>,
-    pub selected: Option<String>,
-    pub home: bool,
-    pub dialog: Option<DeviceProfile>,
-    pub dialog_generation: usize,
+    selected: Option<String>,
     pub error: Option<String>,
     pub local_starting: bool,
-    pub profile_path: PathBuf,
+    profile_path: PathBuf,
+    only_active_worktrees_by_default: bool,
     secrets: Option<Secrets>,
-    profiles_loading: bool,
+    pub profiles_loading: bool,
     profile_writes: tokio::sync::watch::Sender<Option<Vec<DeviceProfile>>>,
 }
 
 impl ClientModel {
     fn new(
         profile_path: PathBuf,
+        only_active_worktrees_by_default: bool,
         profile_writes: tokio::sync::watch::Sender<Option<Vec<DeviceProfile>>>,
     ) -> Self {
         Self {
             devices: Vec::new(),
             selected: None,
-            home: true,
-            dialog: None,
-            dialog_generation: 0,
             error: None,
             local_starting: false,
             profile_path,
+            only_active_worktrees_by_default,
             secrets: None,
             profiles_loading: true,
             profile_writes,
@@ -135,7 +113,7 @@ impl ClientModel {
         self.devices.iter().find(|device| device.profile.id == id)
     }
 
-    pub fn device_mut(&mut self, id: &str) -> Option<&mut ClientDevice> {
+    fn device_mut(&mut self, id: &str) -> Option<&mut ClientDevice> {
         self.devices
             .iter_mut()
             .find(|device| device.profile.id == id)
@@ -147,18 +125,26 @@ impl ClientModel {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct ClientContext(pub State<ClientModel>);
+pub struct ClientContext(State<ClientModel>);
 
 impl ClientContext {
     pub fn get() -> Self {
         consume_context()
     }
 
-    pub fn try_get() -> Option<Self> {
-        try_consume_context()
+    pub fn read(&self) -> impl std::ops::Deref<Target = ClientModel> + '_ {
+        self.0.read()
     }
 
-    pub fn run_local_server(mut self, launcher: LocalServerLauncher) {
+    pub fn peek(&self) -> impl std::ops::Deref<Target = ClientModel> + '_ {
+        self.0.peek()
+    }
+
+    pub fn run_local_server(
+        mut self,
+        launch: impl FnOnce() -> Result<(DeviceProfile, SecretString), String> + Send + 'static,
+        on_connected: impl FnOnce() + 'static,
+    ) {
         if self.0.peek().local_starting {
             return;
         }
@@ -169,13 +155,16 @@ impl ClientContext {
         }
         spawn_in_window(async move {
             let result = async {
-                let (profile, secret) = blocking::unblock(move || launcher.0()).await?;
+                let (profile, secret) = blocking::unblock(launch).await?;
                 ConnectedDevice::connect(profile, secret.expose_secret()).await
             }
             .await;
             self.0.write().local_starting = false;
             match result {
-                Ok(connected) => self.attach(connected, true),
+                Ok(connected) => {
+                    self.attach(connected, true);
+                    on_connected();
+                }
                 Err(error) => {
                     self.0.write().error = Some(format!("Could not run local server: {error}"))
                 }
@@ -183,13 +172,11 @@ impl ClientContext {
         });
     }
 
-    pub fn add_device(mut self) {
-        let mut model = self.0.write();
-        model.dialog_generation += 1;
-        model.dialog = Some(DeviceProfile::default());
-    }
-
-    pub fn select(mut self, id: String) {
+    pub fn select(
+        mut self,
+        id: String,
+        on_result: impl FnOnce(Result<(), DeviceProfile>) + 'static,
+    ) {
         let profile = {
             let mut model = self.0.write();
             let Some(device) = model.device(&id) else {
@@ -197,23 +184,21 @@ impl ClientContext {
             };
             let profile = device.connection.is_none().then(|| device.profile.clone());
             model.selected = Some(id.clone());
-            model.home = false;
             profile
         };
         if let Some(profile) = profile {
-            self.reconnect(profile, true);
+            self.reconnect(profile, Some(Box::new(on_result)));
         } else {
             self.refresh(id);
+            on_result(Ok(()));
         }
     }
 
-    fn reconnect(mut self, profile: DeviceProfile, show_dialog: bool) {
-        if profile.id.ends_with(":local") {
-            if let Some(launcher) = LocalServerLauncher::get() {
-                self.run_local_server(launcher);
-                return;
-            }
-        }
+    fn reconnect(
+        mut self,
+        profile: DeviceProfile,
+        on_result: Option<Box<dyn FnOnce(Result<(), DeviceProfile>)>>,
+    ) {
         let secrets = self.0.peek().secrets.clone();
         let generation = {
             let mut model = self.0.write();
@@ -272,8 +257,12 @@ impl ClientContext {
                 }
                 return;
             }
-            match result {
-                Ok(Some(connected)) => self.attach(connected, false),
+            let selected = self.0.peek().selected.as_ref() == Some(&original.id);
+            let outcome = match result {
+                Ok(Some(connected)) => {
+                    self.attach(connected, false);
+                    Ok(())
+                }
                 result => {
                     let mut model = self.0.write();
                     if let Some(device) = model.device_mut(&original.id) {
@@ -282,13 +271,47 @@ impl ClientContext {
                             _ => "API key required".into(),
                         };
                     }
-                    if show_dialog && model.selected.as_ref() == Some(&original.id) {
-                        model.dialog_generation += 1;
-                        model.dialog = Some(original);
-                    }
+                    Err(original)
                 }
+            };
+            if selected && let Some(on_result) = on_result {
+                on_result(outcome);
             }
         });
+    }
+
+    async fn connect_device(
+        self,
+        profile: DeviceProfile,
+        secret: SecretString,
+        is_current: impl FnOnce() -> bool,
+    ) -> Result<bool, String> {
+        let expected_id = profile.id.clone();
+        let result = ConnectedDevice::connect(profile, secret.expose_secret()).await;
+        if !is_current() {
+            if let Ok(connected) = result {
+                let _ = connected.connection.logout().await;
+            }
+            return Ok(false);
+        }
+
+        let mut connected = result?;
+        let duplicate_name = self.0.peek().devices.iter().any(|device| {
+            device.profile.id != expected_id && device.profile.name == connected.profile.name
+        });
+        if duplicate_name {
+            let _ = connected.connection.logout().await;
+            return Err(
+                "A device with this name is already saved. Choose a different name.".into(),
+            );
+        }
+        if expected_id.is_empty() && self.0.peek().device(&connected.profile.id).is_some() {
+            connected.profile.id = format!("{}:{}", connected.profile.id, connected.profile.name);
+        }
+        let id = connected.profile.id.clone();
+        self.attach(connected, true);
+        self.remember(id, secret);
+        Ok(true)
     }
 
     fn attach(mut self, connected: ConnectedDevice, select: bool) {
@@ -316,9 +339,6 @@ impl ClientContext {
             });
             if select {
                 model.selected = Some(id);
-                model.home = false;
-                model.dialog = None;
-                model.dialog_generation += 1;
             }
             previous
         };
@@ -400,7 +420,7 @@ impl ClientContext {
                 }
             };
             if let Some(profile) = reconnect {
-                self.reconnect(profile, false);
+                self.reconnect(profile, None);
             }
         });
     }
@@ -441,7 +461,6 @@ impl ClientContext {
             model.devices.retain(|device| device.profile.id != id);
             if model.selected.as_ref() == Some(&id) {
                 model.selected = None;
-                model.home = true;
             }
         }
         self.persist();
@@ -458,28 +477,19 @@ impl ClientContext {
     }
 }
 
-#[derive(Clone, PartialEq)]
-pub struct ClientApp {
+#[derive(PartialEq)]
+pub struct ClientRuntime {
     pub profile_path: PathBuf,
+    pub only_active_worktrees_by_default: bool,
+    pub child: Element,
 }
 
-impl Default for ClientApp {
-    fn default() -> Self {
-        Self {
-            profile_path: dirs::config_dir()
-                .or_else(dirs::data_local_dir)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("marcterm/devices.json"),
-        }
-    }
-}
-
-impl Component for ClientApp {
-    fn render(&self) -> impl IntoElement {
-        use_init_theme(AppTheme::dark);
-        let path = self.profile_path.clone();
+impl ClientRuntime {
+    fn initialize(path: PathBuf, only_active_worktrees_by_default: bool) {
         let (profile_writes, mut pending_profiles) = use_hook(|| tokio::sync::watch::channel(None));
-        let mut model = use_state(move || ClientModel::new(path, profile_writes));
+        let mut model = use_state(move || {
+            ClientModel::new(path, only_active_worktrees_by_default, profile_writes)
+        });
         let context = ClientContext(model);
         use_provide_context(move || context);
         use_hook(move || {
@@ -522,7 +532,7 @@ impl Component for ClientApp {
                             .map(|device| device.profile.clone())
                             .collect();
                         for profile in profiles {
-                            context.reconnect(profile, false);
+                            context.reconnect(profile, None);
                         }
                     }
                     Err(error) => {
@@ -543,96 +553,15 @@ impl Component for ClientApp {
                 }
             });
         });
-        ClientShell { context }
     }
 }
 
-#[derive(PartialEq)]
-struct ClientShell {
-    context: ClientContext,
-}
-
-impl Component for ClientShell {
+impl Component for ClientRuntime {
     fn render(&self) -> impl IntoElement {
-        let context = self.context;
-        let (workspace, error, profiles_loading) = {
-            let model = context.0.read();
-            (
-                model
-                    .current()
-                    .filter(|_| !model.home)
-                    .and_then(|device| device.workspace.clone()),
-                model.error.clone(),
-                model.profiles_loading,
-            )
-        };
-        rect().expanded().child(AppBackdrop).child(
-            rect()
-                .expanded()
-                .vertical()
-                .content(Content::flex())
-                .padding(Gaps::new(
-                    if cfg!(any(target_os = "android", feature = "simulate-android")) {
-                        50.
-                    } else {
-                        0.
-                    },
-                    0.,
-                    ANDROID_BOTTOM_PADDING,
-                    0.,
-                ))
-                .color((225, 225, 230))
-                .map(error, |el, error| {
-                    el.child(rect().padding(10.).background((90, 35, 35)).child(error))
-                })
-                .child(if let Some(workspace) = workspace {
-                    ServerWorkspace { workspace }.into_element()
-                } else {
-                    rect()
-                        .expanded()
-                        .vertical()
-                        .content(Content::flex())
-                        .overflow(Overflow::Clip)
-                        .child(
-                            rect()
-                                .expanded()
-                                .vertical()
-                                .content(Content::flex())
-                                .maybe(
-                                    !cfg!(any(target_os = "android", feature = "simulate-android")),
-                                    |el| el.padding(PAGE_PADDING),
-                                )
-                                .maybe(
-                                    !cfg!(any(target_os = "android", feature = "simulate-android")),
-                                    |el| el.child(Titlebar::Standard),
-                                )
-                                .child(if profiles_loading {
-                                    rect()
-                                        .expanded()
-                                        .center()
-                                        .child("Loading saved devices…")
-                                        .into_element()
-                                } else {
-                                    if context
-                                        .0
-                                        .read()
-                                        .current()
-                                        .is_some_and(|device| device.connection.is_some())
-                                        && !context.0.read().home
-                                    {
-                                        SessionHome { context }.into_element()
-                                    } else {
-                                        DeviceHome { context }.into_element()
-                                    }
-                                }),
-                        )
-                        .into_element()
-                })
-                .child(
-                    rect()
-                        .layer(Layer::OverlayLevel(4))
-                        .child(DeviceDialog { context }),
-                ),
-        )
+        Self::initialize(
+            self.profile_path.clone(),
+            self.only_active_worktrees_by_default,
+        );
+        self.child.clone()
     }
 }

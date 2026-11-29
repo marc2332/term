@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use freya::icons::lucide;
-use freya::material_design::ButtonRippleExt;
 use freya::prelude::*;
+
+use crate::RoundedRippleExt;
 use freya::terminal::TerminalId;
 
 use crate::workspace::{RemotePhase, WorkspaceBackend};
@@ -33,8 +34,7 @@ impl ComponentOwned for TerminalStatus {
                     rect()
                         .max_width(Size::fill())
                         .horizontal()
-                        .cross_align(Alignment::Center)
-                        .main_align(Alignment::Center)
+                        .center()
                         .spacing(6.)
                         .maybe(self.phase == RemotePhase::Observing, |el| {
                             el.child(
@@ -55,16 +55,18 @@ impl ComponentOwned for TerminalStatus {
                 )
             })
             .maybe(self.phase == RemotePhase::Observing, |el| {
+                let on_press = move |event: Event<PressEventData>| {
+                    event.stop_propagation();
+                    self.backend.take_control(self.terminal_id);
+                };
+
                 el.child(
                     Button::new()
                         .flat()
                         .compact()
                         .focusable(false)
-                        .on_press(move |event: Event<PressEventData>| {
-                            event.stop_propagation();
-                            self.backend.take_control(self.terminal_id);
-                        })
-                        .ripple()
+                        .on_press(on_press)
+                        .rounded_ripple()
                         .child("Take control"),
                 )
             })

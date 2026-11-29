@@ -18,19 +18,23 @@ impl Component for MetricsView {
             )
             .map(metrics, |el, metrics| {
                 let performance = metrics.clone();
+                let on_toggle_stats =
+                    move |_| metrics.set_stats_visible(!metrics.is_stats_visible());
+
+                let on_toggle_performance = move |_| {
+                    performance.set_performance_visible(!performance.is_performance_visible());
+                };
+
                 el.child(
                     Button::new()
                         .rounded_full()
-                        .on_press(move |_| {
-                            performance
-                                .set_performance_visible(!performance.is_performance_visible());
-                        })
+                        .on_press(on_toggle_performance)
                         .child("Toggle performance overlay"),
                 )
                 .child(
                     Button::new()
                         .rounded_full()
-                        .on_press(move |_| metrics.set_stats_visible(!metrics.is_stats_visible()))
+                        .on_press(on_toggle_stats)
                         .child("Toggle stats overlay"),
                 )
             })

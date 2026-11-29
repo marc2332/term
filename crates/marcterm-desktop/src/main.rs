@@ -1,11 +1,19 @@
 use clap::Parser;
+#[cfg(not(feature = "simulate-android"))]
 use freya::borderless::BorderlessPlugin;
 use freya::prelude::*;
 use freya_metrics_plugin::MetricsPlugin;
+#[cfg(feature = "simulate-android")]
+use marcterm_android::shell::{AndroidEnvironment, AndroidShell};
+use marcterm_desktop::shell::DesktopShell;
+#[cfg(not(feature = "simulate-android"))]
+use marcterm_desktop::shell::LocalServerLauncher;
+#[cfg(not(feature = "simulate-android"))]
 use marcterm_secrets::SecretString;
 use marcterm_server::local::LocalServer;
-use marcterm_ui::remote::LocalServerLauncher;
-use marcterm_ui::{ClientApp, Config, DeviceProfile};
+use marcterm_ui::Config;
+#[cfg(not(feature = "simulate-android"))]
+use marcterm_ui::DeviceProfile;
 
 #[derive(Parser)]
 #[command(name = "marcterm", about, version)]
@@ -42,9 +50,18 @@ fn main() {
         }
         return;
     }
+
+    #[cfg(feature = "simulate-android")]
+    launch_android_preview(cli.metrics);
+    #[cfg(not(feature = "simulate-android"))]
+    launch_desktop(cli.metrics);
+}
+
+#[cfg(not(feature = "simulate-android"))]
+fn launch_desktop(metrics: bool) {
     let launch_config = Config::with_terminal_font(LaunchConfig::new())
         .with_plugin(BorderlessPlugin::new().with_corner_radius(12.))
-        .with_plugin(MetricsPlugin::default().with_visible_performance(cli.metrics))
+        .with_plugin(MetricsPlugin::default().with_visible_performance(metrics))
         .with_window(
             WindowConfig::new(move || {
                 use_provide_context(|| {
@@ -62,7 +79,7 @@ fn main() {
                         ))
                     }))
                 });
-                ClientApp::default()
+                DesktopShell::default()
             })
             .with_title("marcterm")
             .with_decorations(false)
@@ -77,4 +94,46 @@ fn main() {
         );
 
     launch(launch_config);
+}
+
+#[cfg(feature = "simulate-android")]
+fn launch_android_preview(metrics: bool) {
+    launch(
+        Config::with_terminal_font(LaunchConfig::new())
+            .with_plugin(MetricsPlugin::default().with_visible_performance(metrics))
+            .with_window(
+                WindowConfig::new(android_preview)
+                    .with_title("Marcterm Android preview")
+                    .with_size(430., 820.),
+            ),
+    );
+}
+
+#[cfg(feature = "simulate-android")]
+fn android_preview() -> impl IntoElement {
+    let (back, back_requests) = use_hook(async_channel::unbounded);
+    let profile_path = DesktopShell::default().profile_path;
+
+    let on_press = move |_| {
+        let _ = back.try_send(());
+    };
+
+    rect()
+        .expanded()
+        .vertical()
+        .content(Content::flex())
+        .child(rect().expanded().child(AndroidShell {
+            profile_path,
+            environment: AndroidEnvironment {
+                back_requests: Some(back_requests),
+                ..AndroidEnvironment::default()
+            },
+        }))
+        .child(
+            Button::new()
+                .width(Size::fill())
+                .focusable(false)
+                .on_press(on_press)
+                .child("System Back"),
+        )
 }

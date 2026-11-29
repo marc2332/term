@@ -11,7 +11,8 @@ use axum::{
     Json, Router,
     routing::{get, patch},
 };
-use serde::{Deserialize, Serialize};
+pub use marcterm_protocol::WorkspaceSessionInfo;
+use serde::Deserialize;
 use tokio::sync::{Mutex, watch};
 
 use crate::api::{ApiError, ServerState};
@@ -20,17 +21,7 @@ use crate::sessions::{CreateSession, Session};
 use crate::storage::AtomicFile;
 use crate::workspace::SharedLayout;
 
-#[derive(Clone, Deserialize, Serialize)]
-pub struct WorkspaceSessionInfo {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub saved_at: u64,
-    #[serde(default)]
-    pub projects: Vec<PathBuf>,
-}
-
-impl WorkspaceSessionInfo {
+impl WorkspaceSession {
     fn validated_name(name: &str) -> Result<String, ApiError> {
         let name = name.trim();
         if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
@@ -41,12 +32,12 @@ impl WorkspaceSessionInfo {
         Ok(name.to_owned())
     }
 
-    async fn save(&self, data_directory: &Path) -> Result<(), ApiError> {
+    async fn save_info(info: &WorkspaceSessionInfo, data_directory: &Path) -> Result<(), ApiError> {
         let path = data_directory
             .join("session-workspaces")
-            .join(&self.id)
+            .join(&info.id)
             .join("session.json");
-        let contents = serde_json::to_string(self).map_err(ApiError::internal)?;
+        let contents = serde_json::to_string(info).map_err(ApiError::internal)?;
         tokio::task::spawn_blocking(move || AtomicFile::save(&path, &contents))
             .await
             .map_err(ApiError::internal)?
@@ -374,7 +365,7 @@ impl ServerState {
         id: String,
         name: &str,
     ) -> Result<WorkspaceSessionInfo, ApiError> {
-        let name = WorkspaceSessionInfo::validated_name(name)?;
+        let name = WorkspaceSession::validated_name(name)?;
         let state = self.clone();
         tokio::spawn(async move {
             let mut sessions = state.workspace_sessions.lock().await;
@@ -384,7 +375,7 @@ impl ServerState {
                 .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Session not found".into()))?;
             let mut info = session.info.clone();
             info.name = name;
-            info.save(state.auth.data_directory()).await?;
+            WorkspaceSession::save_info(&info, state.auth.data_directory()).await?;
             session.info = info.clone();
             Ok(info)
         })
@@ -397,7 +388,7 @@ impl ServerState {
         name: &str,
     ) -> Result<WorkspaceSessionInfo, ApiError> {
         self.ensure_running()?;
-        let name = WorkspaceSessionInfo::validated_name(name)?;
+        let name = WorkspaceSession::validated_name(name)?;
         let state = self.clone();
         tokio::spawn(async move {
             let mut sessions = state.workspace_sessions.lock().await;
@@ -411,7 +402,7 @@ impl ServerState {
                     .unwrap_or(0),
                 projects: Vec::new(),
             };
-            info.save(state.auth.data_directory()).await?;
+            WorkspaceSession::save_info(&info, state.auth.data_directory()).await?;
             sessions.insert(info.id.clone(), WorkspaceSession::new(info.clone()));
             Ok(info)
         })

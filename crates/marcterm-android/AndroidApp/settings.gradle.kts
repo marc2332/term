@@ -20,4 +20,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "marcterm"
-include(":app")
+include(":app", ":freya-android")
+project(":freya-android").projectDir = file("../../freya-android")

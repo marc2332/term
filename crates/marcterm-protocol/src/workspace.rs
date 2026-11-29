@@ -1,9 +1,30 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::TabId;
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct WorkspaceSessionInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub saved_at: u64,
+    #[serde(default)]
+    pub projects: Vec<PathBuf>,
+}
+
+impl WorkspaceSessionInfo {
+    pub fn age_at(&self, now: SystemTime) -> Option<Duration> {
+        (self.saved_at != 0).then(|| {
+            now.duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .saturating_sub(Duration::from_secs(self.saved_at))
+        })
+    }
+}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct WorkspaceLayout {

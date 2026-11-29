@@ -8,10 +8,11 @@
         android:icon="@mipmap/marcterm_icon"
         android:label="marcterm"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/MarctermTheme"
         android:usesCleartextTraffic="true">
         <activity
-            android:name=".MainActivity"
+            android:name="dev.freyaui.android.FreyaActivity"
+            android:enableOnBackInvokedCallback="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|fontScale"
             android:exported="true"
             android:windowSoftInputMode="adjustNothing">

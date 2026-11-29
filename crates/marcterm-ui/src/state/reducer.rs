@@ -13,6 +13,9 @@ use crate::state::{
 };
 
 pub enum AppAction {
+    AddProject {
+        path: PathBuf,
+    },
     OpenProject {
         path: PathBuf,
     },
@@ -145,7 +148,7 @@ pub enum AppAction {
 }
 
 impl AppAction {
-    pub(crate) fn dispatch(self, radio: AppRadio) {
+    pub fn dispatch(self, radio: AppRadio) {
         if let Some(backend) = radio.read().backend.clone() {
             backend.dispatch(self);
         }
@@ -170,8 +173,9 @@ impl DataAsyncReducer for AppState {
         let control = backend.connection.control().await;
 
         let result = async {
+            let open_terminal = matches!(action, AppAction::OpenProject { .. });
             match action {
-                AppAction::OpenProject { path } => {
+                AppAction::OpenProject { path } | AppAction::AddProject { path } => {
                     let info = backend.connection.detect_project(&path).await?;
                     let root = info.root.clone();
                     let response = control
@@ -179,6 +183,9 @@ impl DataAsyncReducer for AppState {
                         .await?;
                     Self::apply_workspace_response(radio, &backend, response).await?;
                     RecentProject::touch(&info.root);
+                    if !open_terminal {
+                        return Ok(ChannelSelection::Select(AppChannel::Tabs));
+                    }
                     radio.write_silently().close_modal();
 
                     let selected = {

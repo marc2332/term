@@ -18,6 +18,9 @@ dev-android:
 desktop *arguments:
     cargo run --locked --package marcterm-desktop {{arguments}}
 
+android-preview:
+    cargo run --locked --package marcterm-desktop --features simulate-android
+
 desktop-release *arguments:
     cargo run --locked --release --package marcterm-desktop {{arguments}}
 

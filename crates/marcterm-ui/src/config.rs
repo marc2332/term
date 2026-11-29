@@ -33,11 +33,7 @@ impl Config {
     }
 
     fn default_font_size() -> f32 {
-        if cfg!(any(target_os = "android", feature = "simulate-android")) {
-            12.0
-        } else {
-            14.0
-        }
+        14.
     }
 
     pub fn path() -> std::path::PathBuf {

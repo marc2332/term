@@ -22,18 +22,22 @@ impl PanelEvents {
     pub fn attach(handle: TerminalHandle, allow_clipboard: bool) -> (TerminalHandle, Self) {
         let events = Self::default();
         let listener = events.clone();
-        let handle = handle.on_event(move |event, _| {
+        let on_event = move |event, _| {
             let mut pending = listener.pending.borrow_mut();
             match event {
                 RioEvent::Title(_, title) => pending.title = Some(title),
                 RioEvent::ResetTitle => pending.title = Some(String::new()),
                 RioEvent::ProgressReport(report) => pending.progress = Some(report),
-                RioEvent::ClipboardStore(_, text) if allow_clipboard => pending.clipboard = Some(text),
+                RioEvent::ClipboardStore(_, text) if allow_clipboard => {
+                    pending.clipboard = Some(text)
+                }
                 _ => return,
             }
             drop(pending);
             listener.changed.notify_one();
-        });
+        };
+
+        let handle = handle.on_event(on_event);
         (handle, events)
     }
 

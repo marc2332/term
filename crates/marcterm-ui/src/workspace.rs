@@ -9,7 +9,6 @@ use freya::terminal::*;
 use marcterm_client::{Connection, StreamCommand, StreamEvent, TerminalEvents};
 use serde_json::{Map, Value};
 
-use crate::components::app::App;
 use crate::config::Config;
 use crate::state::{AppAction, AppChannel, AppState, AppStation, PendingSplit, WorkspaceClient};
 use freya::radio::RadioAsyncReducer;
@@ -56,6 +55,7 @@ pub struct WorkspaceBackend {
     pub activity: RefCell<HashMap<TerminalId, Instant>>,
     /// Window-scoped incoming workspace message task, cancelled on disconnect.
     pub(crate) control_task: RefCell<Option<TaskHandle>>,
+    maintenance_task: RefCell<Option<TaskHandle>>,
     /// Workspace reducer dispatcher and last applied server response version.
     pub(crate) workspace: State<Option<WorkspaceClient>>,
     /// Explicit split requests waiting for their new PTY session IDs.
@@ -99,6 +99,7 @@ impl WorkspaceBackend {
             grids: State::create_global(HashMap::new()),
             activity: RefCell::new(HashMap::new()),
             control_task: RefCell::new(None),
+            maintenance_task: RefCell::new(None),
             workspace: State::create_global(None),
             pending_splits: State::create_global(HashMap::new()),
             metadata: RefCell::new(HashMap::new()),
@@ -253,15 +254,44 @@ impl PartialEq for WorkspaceContext {
 
 impl WorkspaceContext {
     /// Creates the workspace backend and its window-owned application state.
-    pub fn new(connection: Connection, files: Map<String, Value>) -> Rc<Self> {
+    pub fn new(
+        connection: Connection,
+        files: Map<String, Value>,
+        only_active_worktrees_by_default: bool,
+    ) -> Rc<Self> {
         let backend = WorkspaceBackend::new(connection, files);
         let config = Config::load();
         let mut state = AppState::new(config.font_size, config.font_family);
         state.backend = Some(backend.clone());
+        state.only_active_worktrees_by_default = only_active_worktrees_by_default;
         Rc::new(Self {
             backend,
             station: AppStation::create_global(state),
         })
+    }
+
+    pub fn start(&self) {
+        WorkspaceClient::start(self.station, self.backend.clone());
+        if self.backend.maintenance_task.borrow().is_some() {
+            return;
+        }
+        let backend = self.backend.clone();
+        let mut station = self.station;
+        let task = spawn_in_window(async move {
+            let mut ticks = 0;
+            loop {
+                async_io::Timer::after(Duration::from_secs(3)).await;
+                if let Some(error) = backend.error() {
+                    station.write_channel(AppChannel::Tabs).notice = Some(error);
+                }
+                ticks += 1;
+                if ticks == 10 {
+                    backend.dispatch(AppAction::RefreshAllWorktrees);
+                    ticks = 0;
+                }
+            }
+        });
+        *self.backend.maintenance_task.borrow_mut() = Some(task);
     }
 
     /// Closes control transport, cancels workspace message handling, and clears local tabs.
@@ -272,6 +302,9 @@ impl WorkspaceContext {
         let mut pending = self.backend.pending_splits;
         pending.write().clear();
         if let Some(task) = self.backend.control_task.borrow_mut().take() {
+            task.try_cancel();
+        }
+        if let Some(task) = self.backend.maintenance_task.borrow_mut().take() {
             task.try_cancel();
         }
         let mut station = self.station;
@@ -290,16 +323,6 @@ impl BackendContext {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct WorkspaceStation(pub AppStation);
-
-impl WorkspaceStation {
-    /// Looks up the current workspace's application station without using hooks.
-    pub fn get() -> Option<Self> {
-        try_consume_context()
-    }
-}
-
 /// Returns the backend provided by the current server workspace.
 pub fn current_backend() -> Option<Rc<WorkspaceBackend>> {
     BackendContext::get().map(|context| context.0)
@@ -308,6 +331,7 @@ pub fn current_backend() -> Option<Rc<WorkspaceBackend>> {
 #[derive(PartialEq)]
 pub struct ServerWorkspace {
     pub workspace: Rc<WorkspaceContext>,
+    pub child: Element,
 }
 
 impl Component for ServerWorkspace {
@@ -321,13 +345,9 @@ impl Component for ServerWorkspace {
         let context_backend = self.workspace.backend.clone();
         use_provide_context(move || BackendContext(context_backend));
         let station = self.workspace.station;
-        use_provide_context(move || WorkspaceStation(station));
-        let sync_backend = self.workspace.backend.clone();
-        use_hook(move || WorkspaceClient::start(station, sync_backend));
-        App {
-            font_size: Config::default().font_size,
-            font_family: None,
-        }
+        use_provide_context(move || station);
+        use_hook(|| self.workspace.start());
+        self.child.clone()
     }
 }
 

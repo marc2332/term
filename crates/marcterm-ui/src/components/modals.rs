@@ -4,10 +4,9 @@ use freya::icons::lucide;
 use freya::prelude::*;
 use freya::radio::*;
 
-use crate::components::settings::SettingsModal;
 use crate::components::worktree_archive::WorktreeArchiveModal;
 use crate::session::RecentProject;
-use crate::state::{AppAction, AppChannel, Modal, ProjectId};
+use crate::state::{AppAction, AppChannel, Modal};
 use crate::workspace::current_backend;
 use marcterm_projects::dir_name;
 
@@ -17,17 +16,9 @@ pub struct ModalHost;
 impl Component for ModalHost {
     fn render(&self) -> impl IntoElement {
         let mut radio = use_radio(AppChannel::Tabs);
-        let modal = radio.read().modal.clone();
-        let show_settings = matches!(&modal, Some(Modal::Settings));
-        let show_add = matches!(&modal, Some(Modal::AddProject));
-        let project_name = |id: ProjectId| {
-            radio
-                .read()
-                .project(id)
-                .map(|p| p.name.clone())
-                .unwrap_or_default()
-        };
-        let archive = match &modal {
+        let state = radio.read();
+        let show_add = matches!(state.modal, Some(Modal::AddProject));
+        let archive = match &state.modal {
             Some(Modal::ConfirmArchive {
                 project,
                 paths,
@@ -39,12 +30,14 @@ impl Component for ModalHost {
             }),
             _ => None,
         };
-        let confirm = match modal {
+        let confirm = match state.modal {
             Some(Modal::ConfirmCloseProject(id)) => Some(ConfirmParams {
                 title: "Close project",
                 message: format!(
                     "Close {} and all of its tabs? Nothing on disk is affected.",
-                    project_name(id)
+                    state
+                        .project(id)
+                        .map_or("", |project| project.name.as_str())
                 ),
                 confirm: "Close",
                 on_confirm: (move |()| {
@@ -55,9 +48,6 @@ impl Component for ModalHost {
             _ => None,
         };
         rect()
-            .child(SettingsModal {
-                show: show_settings,
-            })
             .child(AddProjectModal { show: show_add })
             .child(ConfirmModal { params: confirm })
             .maybe_child(archive)
@@ -81,42 +71,44 @@ impl ComponentOwned for ConfirmModal {
     fn render(self) -> impl IntoElement {
         let mut radio = use_radio(AppChannel::Tabs);
 
+        let on_close_request = move |_| radio.write().close_modal();
+        let on_cancel = move |_| radio.write().close_modal();
+        let Some(params) = self.params else {
+            return Popup::new().on_close_request(on_close_request);
+        };
+        let on_confirm = move |_| {
+            params.on_confirm.call(());
+            radio.write().close_modal();
+        };
+
         Popup::new()
-            .on_close_request(move |_| radio.write_channel(AppChannel::Tabs).close_modal())
-            .map(self.params, |el, params| {
-                let on_confirm = params.on_confirm;
-                el.child(PopupTitle::new(params.title.to_string()))
+            .on_close_request(on_close_request)
+            .child(PopupTitle::new(params.title.to_string()))
+            .child(
+                PopupContent::new().child(
+                    label()
+                        .text(params.message)
+                        .body()
+                        .color((150, 150, 150))
+                        .max_lines(3),
+                ),
+            )
+            .child(
+                PopupButtons::new()
                     .child(
-                        PopupContent::new().child(
-                            label()
-                                .text(params.message)
-                                .body()
-                                .color((150, 150, 150))
-                                .max_lines(3),
-                        ),
+                        Button::new()
+                            .rounded_full()
+                            .on_press(on_cancel)
+                            .child("Cancel"),
                     )
                     .child(
-                        PopupButtons::new()
-                            .child(
-                                Button::new()
-                                    .rounded_full()
-                                    .on_press(move |_| {
-                                        radio.write_channel(AppChannel::Tabs).close_modal()
-                                    })
-                                    .child("Cancel"),
-                            )
-                            .child(
-                                Button::new()
-                                    .filled()
-                                    .rounded_full()
-                                    .on_press(move |_| {
-                                        on_confirm.call(());
-                                        radio.write_channel(AppChannel::Tabs).close_modal();
-                                    })
-                                    .child(params.confirm),
-                            ),
-                    )
-            })
+                        Button::new()
+                            .filled()
+                            .rounded_full()
+                            .on_press(on_confirm)
+                            .child(params.confirm),
+                    ),
+            )
     }
 }
 
@@ -144,8 +136,6 @@ impl Component for AddProjectModal {
     fn render(&self) -> impl IntoElement {
         let mut radio = use_radio(AppChannel::Tabs);
         let path = use_state(String::new);
-        let error = radio.read().notice.clone();
-        let recent = self.show.then(RecentProject::load_all).unwrap_or_default();
 
         let mut open = move |path: PathBuf| radio.async_apply(AppAction::OpenProject { path });
 
@@ -156,17 +146,21 @@ impl Component for AddProjectModal {
             }
         };
 
+        let on_add = move |_: Event<PressEventData>| submit(path.peek().clone());
+        let on_cancel = move |_: Event<PressEventData>| radio.write().close_modal();
+        let on_close_request = move |_| radio.write().close_modal();
+
+        let error = radio.read().notice.clone();
+        let recent = self.show.then(RecentProject::load_all).unwrap_or_default();
+
         Popup::new()
             .width(Size::window_percent(90.))
             .min_width(Size::px(0.))
             .max_width(Size::px(560.))
-            .on_close_request(move |_| radio.write_channel(AppChannel::Tabs).close_modal())
-            .maybe_child(
-                self.show
-                    .then(|| PopupTitle::new("Add Project".to_string())),
-            )
-            .maybe_child(self.show.then(|| {
-                PopupContent::new()
+            .on_close_request(on_close_request)
+            .maybe(self.show, |el| {
+                el.child(PopupTitle::new("Add Project".to_string()))
+                    .child(PopupContent::new()
                     .child(
                         rect()
                             .width(Size::fill())
@@ -220,23 +214,22 @@ impl Component for AddProjectModal {
                             .color((235, 100, 100))
                             .max_lines(3)
                     }))
-            }))
-            .maybe_child(self.show.then(|| {
-                PopupButtons::new()
+                    )
+                    .child(PopupButtons::new()
                     .child(
                         Button::new()
                             .rounded_full()
-                            .on_press(move |_| radio.write_channel(AppChannel::Tabs).close_modal())
+                            .on_press(on_cancel)
                             .child("Cancel"),
                     )
                     .child(
                         Button::new()
                             .filled()
                             .rounded_full()
-                            .on_press(move |_| submit(path.read().clone()))
+                            .on_press(on_add)
                             .child("Add"),
-                    )
-            }))
+                    ))
+            })
     }
 }
 
@@ -248,14 +241,14 @@ struct RecentProjectRow {
 
 impl ComponentOwned for RecentProjectRow {
     fn render(self) -> impl IntoElement {
-        let root = self.root;
-        let on_open = self.on_open;
+        let title = dir_name(&self.root);
+        let path = self.root.display().to_string();
+        let on_press = move |_| self.on_open.call(self.root.clone());
 
         Button::new()
             .flat()
             .width(Size::fill())
             .rounded_lg()
-            .hover_background(Color::from_argb(120, 80, 78, 86))
             .color((200, 200, 200))
             .child(
                 rect()
@@ -270,21 +263,21 @@ impl ComponentOwned for RecentProjectRow {
                             .height(Size::px(14.))
                             .stroke((150, 150, 150)),
                     )
-                    .child(label().text(dir_name(&root)).color((220, 220, 220)))
+                    .child(label().text(title).color((220, 220, 220)))
                     .child(
                         OverflowedContent::new()
                             .width(Size::flex(1.))
                             .height(Size::auto())
                             .child(
                                 label()
-                                    .text(root.display().to_string())
+                                    .text(path)
                                     .caption()
                                     .color((120, 120, 120))
                                     .max_lines(1),
                             ),
                     ),
             )
-            .on_press(move |_| on_open.call(root.clone()))
+            .on_press(on_press)
     }
 
     fn render_key(&self) -> DiffKey {

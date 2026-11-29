@@ -11,6 +11,13 @@ impl Component for AboutView {
         let theme = use_theme();
         let theme = theme.read();
 
+        let on_press = move |_| {
+            if let Ok(path) = Config::ensure_path() {
+                Clipboard::set_text_deferred(path.display().to_string());
+                copied.set_if_modified(true);
+            }
+        };
+
         rect()
             .width(Size::fill())
             .cross_align(Alignment::Center)
@@ -50,12 +57,7 @@ impl Component for AboutView {
             .child(
                 Button::new()
                     .rounded_full()
-                    .on_press(move |_| {
-                        if let Ok(path) = Config::ensure_path() {
-                            Clipboard::set_text_deferred(path.display().to_string());
-                            copied.set(true);
-                        }
-                    })
+                    .on_press(on_press)
                     .child(if *copied.read() {
                         "Copied!"
                     } else {
