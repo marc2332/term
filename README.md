@@ -40,6 +40,25 @@ You don't need a config file to get started. To change the defaults, copy the ex
 - **App:** Save the [client example](marcterm.demo.toml) as `marcterm.toml`. Set `font_size` or `font_family` to change how your terminal looks. The default is Maple Mono NF at 14 pixels.
 - **Server:** Save the [server example](marcterm-server.demo.toml) as `marcterm-server.toml`. Set `listen` to change the address (default `127.0.0.1:8787`), `shell` to choose what opens in a new terminal, or `data_dir` and `plugins_dir` to choose where state and plugins live. The standalone server also accepts `--config PATH`.
 
+### Program resume
+
+Program resume is built into the Linux PTY server and is off by default. It is not available when the server runs as root. To opt in, add rules to `marcterm-server.toml`:
+
+```toml
+[resume.trust.pi]
+command = ["pi", "--session", "{uuid}"]
+
+[resume.detect.gitui]
+match = ["gitui"]
+directories = ["~/Projects"]
+```
+
+The Pi rule accepts signed OSC 7577 reports that match the entire argument list. `{uuid}` matches a session UUID. For an npm-installed Pi that hides its script path from process inspection, add `owner_executable = "/absolute/path/to/node"` to the rule. Use the Node binary that runs Pi in the pane. This permits matching reports from that foreground interpreter without verifying which script it is running, so keep the command and directory scope narrow. If Pi is only on the interactive shell's `PATH`, set `program_path = "/absolute/path/to/pi"` to tell the server what to launch. Add separate exact rules for other argument lists you trust, such as a Pi profile or tool restrictions. Marcterm does not strip flags to make a report match. No Pi extension is needed. If you previously installed `marcterm-restore.ts` or enabled the example `restore` plugin, remove the extension and disable that plugin. Old plugin records are not imported.
+
+The GitUI rule matches the exact foreground command and uses the process's working directory. It does not replay shell history. Use `run = ["program", "arg"]` to select a different fixed relaunch command. Both rule types can limit resume to a list of absolute or `~/` directories. Use absolute program paths if the binaries are not on the server's `PATH`.
+
+Programs rerun when the PTY server restores a saved workspace, not when a client reconnects. A command that already exited or a panel that was closed is not restored. A resumed program is launched directly in a fresh PTY with the server environment, not inside a shell with its startup files loaded.
+
 To connect to a server you set up, create a key with `marcterm-server keys create NAME`. In the app, choose **Add a device** and enter the server URL and your key.
 
 ## Build from source

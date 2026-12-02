@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, Semaphore};
 
 use crate::api::projects::WorktreeCache;
 use crate::auth::Auth;
+use crate::config::ResumeConfig;
 use crate::control::{self, AttachmentRegistry};
 use crate::github::PullRequestCache;
 use crate::plugins::{self, Plugins};
@@ -46,6 +47,7 @@ impl Deref for ServerState {
 
 #[derive(Clone)]
 pub struct ServerStateInner {
+    pub(crate) resume: Arc<ResumeConfig>,
     pub auth: Arc<Auth>,
     pub sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
     server_id: Arc<String>,
@@ -74,6 +76,7 @@ impl ServerState {
                 sessions: Arc::default(),
                 server_id: Arc::new(server_id),
                 shell: None,
+                resume: Arc::default(),
                 session_creation: Arc::new(Mutex::new(())),
                 session_creation_requests: Arc::new(Semaphore::new(MAX_SESSION_CREATION_REQUESTS)),
                 logins: Arc::new(Semaphore::new(2)),
@@ -97,6 +100,11 @@ impl ServerState {
 
     pub fn with_shell(mut self, shell: Option<String>) -> Self {
         Arc::make_mut(&mut self.inner).shell = shell.map(Arc::from);
+        self
+    }
+
+    pub fn with_resume(mut self, resume: ResumeConfig) -> Self {
+        Arc::make_mut(&mut self.inner).resume = Arc::new(resume);
         self
     }
 
@@ -153,9 +161,12 @@ impl ServerState {
     }
 
     pub async fn shutdown(&self) {
-        self.stopping.store(true, Ordering::Release);
+        if self.stopping.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.worktrees.stop();
         let _creation = self.session_creation.lock().await;
+        self.snapshot_resume().await;
         self.plugins.shutdown().await;
         for session in self.all_terminals().await {
             let _ = tokio::task::spawn_blocking(move || session.terminate()).await;

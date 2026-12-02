@@ -155,7 +155,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
         Err(error) => return Err(error.to_string()),
     };
-    let state = ServerState::new(Auth::new(data_dir), server_id).with_shell(config.shell);
+    let state = ServerState::new(Auth::new(data_dir), server_id)
+        .with_shell(config.shell)
+        .with_resume(config.resume);
     let listener = TcpListener::bind(config.listen).map_err(|error| error.to_string())?;
     listener
         .set_nonblocking(true)
@@ -210,7 +212,9 @@ async fn run(cli: Cli) -> Result<(), String> {
 #[tokio::main]
 async fn main() -> ExitCode {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new("marcterm_server=info,marcterm_projects=info")
+        tracing_subscriber::EnvFilter::new(
+            "marcterm_server=info,marcterm_session::resume=info,marcterm_projects=info",
+        )
     });
     if let Err(error) = tracing_subscriber::fmt()
         .with_env_filter(filter)

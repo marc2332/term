@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+pub use crate::resume::ResumeConfig;
+
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServerConfig {
@@ -10,6 +12,7 @@ pub struct ServerConfig {
     pub data_dir: Option<PathBuf>,
     pub shell: Option<String>,
     pub plugins_dir: Option<PathBuf>,
+    pub resume: ResumeConfig,
 }
 
 impl Default for ServerConfig {
@@ -19,6 +22,7 @@ impl Default for ServerConfig {
             data_dir: None,
             shell: None,
             plugins_dir: None,
+            resume: ResumeConfig::default(),
         }
     }
 }
@@ -63,6 +67,6 @@ impl ServerConfig {
         {
             return Err("Server shell must not be empty".into());
         }
-        Ok(())
+        self.resume.validate()
     }
 }

@@ -9,3 +9,13 @@ shell = "bash"
 
 # Plugin source directory, resolved relative to this configuration file.
 # plugins_dir = "marcterm/plugins"
+
+# Opt-in program resume rules for the Linux PTY server.
+# [resume.trust.pi]
+# command = ["pi", "--session", "{uuid}"]
+# owner_executable = "/absolute/path/to/node" # For npm-installed Pi
+# program_path = "/absolute/path/to/pi" # When Pi is only on the interactive shell's PATH
+
+# [resume.detect.gitui]
+# match = ["gitui"]
+# directories = ["~/Projects"]

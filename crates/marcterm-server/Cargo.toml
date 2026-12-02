@@ -34,6 +34,10 @@ octocrab = { version = "0.54.9", default-features = false, features = ["default-
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 url = "2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [dev-dependencies]
+osc7577 = "0.2"
 tower = { version = "0.5", features = ["util"] }
 tokio-tungstenite = "0.29"

@@ -16,14 +16,17 @@ use rand::{RngCore, rngs::OsRng};
 use crate::terminal::TerminalState;
 
 mod process;
+mod resume;
 mod terminal;
 
-pub use process::ForegroundProcess;
+pub use process::{ForegroundProcess, ResumeProcess};
+use resume::ResumeReader;
+pub use resume::{ResumeReport, ResumeSnapshot};
 
 const HISTORY_BYTES: usize = 1024 * 1024;
 const HISTORY_EVENTS: usize = 4096;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct CreateSession {
     pub shell: Option<String>,
     pub cwd: Option<PathBuf>,
@@ -104,6 +107,10 @@ impl ExitPhase {
 }
 
 pub struct Session {
+    root_pid: Option<u32>,
+    root_is_shell: bool,
+    resume_report: Mutex<Option<ResumeReport>>,
+    resume_changed: tokio::sync::watch::Sender<()>,
     pub id: String,
     cwd: PathBuf,
     master: Mutex<Box<dyn MasterPty + Send>>,
@@ -224,6 +231,16 @@ impl Session {
         argv: Option<Vec<String>>,
         environment: Vec<(String, String)>,
     ) -> Result<Arc<Self>, String> {
+        Self::create_with_resume(request, argv, environment, false)
+    }
+
+    pub fn create_with_resume(
+        request: CreateSession,
+        argv: Option<Vec<String>>,
+        environment: Vec<(String, String)>,
+        allow_reports: bool,
+    ) -> Result<Arc<Self>, String> {
+        let root_is_shell = argv.is_none();
         validate_size(request.rows, request.columns)?;
         let cwd = request
             .cwd
@@ -257,6 +274,15 @@ impl Session {
             command.env(name, value);
         }
 
+        command.env_remove(osc7577::TOKEN_ENV);
+        let mut resume_reader = if allow_reports && Self::resume_user().is_some() {
+            let reader = ResumeReader::new().map_err(|error| error.to_string())?;
+            command.env(osc7577::TOKEN_ENV, reader.token());
+            Some(reader)
+        } else {
+            None
+        };
+
         command.cwd(&cwd);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
@@ -285,6 +311,10 @@ impl Session {
         OsRng.fill_bytes(&mut identifier);
         let (events, _) = broadcast::channel(256);
         let session = Arc::new(Self {
+            root_pid: child.process_id(),
+            root_is_shell,
+            resume_report: Mutex::new(None),
+            resume_changed: tokio::sync::watch::channel(()).0,
             id: hex::encode(identifier),
             cwd,
             master: Mutex::new(pair.master),
@@ -315,11 +345,16 @@ impl Session {
                 match reader.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(count) => {
+                        let bytes = &buffer[..count];
+                        let data = match &mut resume_reader {
+                            Some(resume_reader) => resume_reader.advance(&reader_session, bytes),
+                            None => bytes.to_vec(),
+                        };
+                        if data.is_empty() {
+                            continue;
+                        }
                         if reader_session
-                            .publish(|sequence| TerminalEvent::Output {
-                                sequence,
-                                data: buffer[..count].to_vec(),
-                            })
+                            .publish(|sequence| TerminalEvent::Output { sequence, data })
                             .is_err()
                         {
                             break;

@@ -300,7 +300,7 @@ impl SharedLayout {
         drop(layout);
 
         for (id, key) in removed {
-            state.close_terminal(&id).await?;
+            state.close_panel_terminal(&id, &key).await?;
             state
                 .plugins
                 .event(
@@ -388,7 +388,7 @@ impl SharedLayout {
         let document = layout.commit(state, candidate).await?;
         drop(layout);
         for (id, key) in removed {
-            state.close_terminal(&id).await?;
+            state.close_panel_terminal(&id, &key).await?;
             state
                 .plugins
                 .event(

@@ -134,8 +134,35 @@ impl SessionState {
             .environment()
             .await
             .map_err(ApiError::internal)?;
+        let allow_reports = self.resume.reports_enabled();
+        let resume = if !replacing && let Some(key) = &panel_key {
+            let resume = self.take_resume(key).await;
+            resume.filter(|_| command.is_none())
+        } else {
+            if let Some(key) = &panel_key {
+                self.clear_resume(key).await;
+            }
+            None
+        };
         let session = tokio::task::spawn_blocking(move || {
-            Session::create_command(request, command, environment)
+            if let Some(resume) = resume {
+                let mut resume_environment = environment.clone();
+                resume_environment.push(("PATH".into(), resume.path));
+                let resumed = CreateSession {
+                    cwd: Some(resume.cwd),
+                    ..request.clone()
+                };
+                match Session::create_with_resume(
+                    resumed,
+                    Some(resume.argv),
+                    resume_environment,
+                    allow_reports,
+                ) {
+                    Ok(session) => return Ok(session),
+                    Err(_) => tracing::warn!("Could not resume terminal program, starting a shell"),
+                }
+            }
+            Session::create_with_resume(request, command, environment, allow_reports)
         })
         .await
         .map_err(ApiError::internal)?
@@ -186,6 +213,7 @@ impl SessionState {
                 );
             }
         }
+        self.watch_resume(session.clone(), key.clone());
         if self.plugins.vm().map_err(ApiError::internal)?.is_some() {
             let state = self.clone();
             let terminal = session.clone();
@@ -252,6 +280,14 @@ impl SessionState {
 
     pub(crate) async fn close_terminal(&self, id: &str) -> Result<(), ApiError> {
         let _creation = self.session_creation.lock().await;
+        let key = self.layout.lock().await.panel_key(id);
+        self.clear_resume(&key).await;
+        self.close_terminal_locked(id).await
+    }
+
+    pub(crate) async fn close_panel_terminal(&self, id: &str, key: &str) -> Result<(), ApiError> {
+        let _creation = self.session_creation.lock().await;
+        self.clear_resume(key).await;
         self.close_terminal_locked(id).await
     }
 

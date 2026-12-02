@@ -8,12 +8,16 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
+#[cfg(target_os = "linux")]
 use marcterm_protocol::TabId;
 use marcterm_server::{
     api::{ServerState, router},
     auth::{Auth, random_id},
+    config::ResumeConfig,
     keys::ApiKeys,
 };
+#[cfg(target_os = "linux")]
+use marcterm_session::{Session, TerminalEvent};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -26,11 +30,19 @@ struct PluginFixture {
 
 impl PluginFixture {
     async fn start(data: &Path, plugins: &Path) -> Self {
+        Self::start_configured(data, Some(plugins), ResumeConfig::default()).await
+    }
+
+    async fn start_configured(data: &Path, plugins: Option<&Path>, resume: ResumeConfig) -> Self {
         let (_, secret) = ApiKeys::new(data.into()).create(&random_id()).unwrap();
         let state = ServerState::new(Auth::new(data.into()), "plugin-test-server".into())
-            .with_shell(Some("/bin/sh".into()));
+            .with_shell(Some("/bin/sh".into()))
+            .with_resume(resume);
         state
-            .initialize_plugins(Some(plugins.into()), Some("http://127.0.0.1:8787".into()))
+            .initialize_plugins(
+                plugins.map(Path::to_path_buf),
+                Some("http://127.0.0.1:8787".into()),
+            )
             .await
             .unwrap();
         let token = state.auth.login_api_key(&secret).await.unwrap();
@@ -106,31 +118,6 @@ impl PluginFixture {
         result
     }
 
-    async fn wait_for_record(
-        &self,
-        key: &str,
-        matches: impl Fn(Option<&Value>) -> bool,
-    ) -> Option<Value> {
-        let path = self
-            .state
-            .auth
-            .data_directory()
-            .join("plugins/restore/storage.json");
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Ok(bytes) = tokio::fs::read(&path).await
-                    && let Ok(document) = serde_json::from_slice::<Value>(&bytes)
-                    && matches(document["values"].get(key))
-                {
-                    return document["values"].get(key).cloned();
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("Restore plugin did not update its record")
-    }
-
     fn write_plugin(directory: &Path, id: &str, source: &str) {
         std::fs::create_dir_all(directory).unwrap();
         std::fs::write(
@@ -181,7 +168,7 @@ async fn plugin_inventory_reports_declared_version_without_actions() {
 #[tokio::test]
 async fn shipped_examples_load_without_implicitly_launching_programs() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
-    for (directory, expected_actions) in [("basic-action", 1), ("restore", 0)] {
+    for (directory, expected_actions) in [("basic-action", 1)] {
         let data = tempfile::tempdir().unwrap();
         let fixture = PluginFixture::start(data.path(), &examples.join(directory)).await;
         let (status, actions) = fixture
@@ -193,10 +180,7 @@ async fn shipped_examples_load_without_implicitly_launching_programs() {
             .request("GET", "/api/plugins", &fixture.token, Value::Null)
             .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            inventory,
-            json!([{"id": if directory == "basic-action" { "example" } else { "restore" }, "version": null}])
-        );
+        assert_eq!(inventory, json!([{"id": "example", "version": null}]));
         let (status, _) = fixture
             .request("GET", "/api/plugins", "invalid", Value::Null)
             .await;
@@ -206,20 +190,31 @@ async fn shipped_examples_load_without_implicitly_launching_programs() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn typed_gitui_is_captured_cleared_at_shell_and_restored_after_restart() {
+    if Session::resume_user().is_none() {
+        return;
+    }
     let data = tempfile::tempdir().unwrap();
     let commands = tempfile::tempdir().unwrap();
     let repository = commands.path().join("repository");
     std::fs::create_dir(&repository).unwrap();
     let executable = commands.path().join("gitui");
     std::fs::copy("/bin/cat", &executable).unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins/restore");
-    let fixture = PluginFixture::start(data.path(), &root).await;
-    let (status, info) = fixture.request("POST", "/api/sessions", &fixture.token, json!({
-        "cwd": commands.path(),
-        "command": ["/bin/sh", "-c", "PATH=\"$1:$PATH\"; export PATH; exec /bin/sh", "shell", commands.path()],
-    })).await;
+    let config = format!("[detect.gitui]\nmatch = [{executable:?}]\n");
+    let fixture =
+        PluginFixture::start_configured(data.path(), None, toml::from_str(&config).unwrap()).await;
+    let (status, info) = fixture
+        .request(
+            "POST",
+            "/api/sessions",
+            &fixture.token,
+            json!({
+                "cwd": commands.path(),
+            }),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED, "{info}");
     let id = info["id"].as_str().unwrap().to_owned();
     let terminal = fixture
@@ -250,33 +245,29 @@ async fn typed_gitui_is_captured_cleared_at_shell_and_restored_after_restart() {
         .await;
     assert_eq!(status, StatusCode::OK);
 
-    assert!(controller.write(b"cd repository\ngitui\n").unwrap());
-    let key = format!("panels/{id}");
-    let saved = fixture
-        .wait_for_record(&key, |record| record.is_some())
-        .await
-        .unwrap();
-    assert_eq!(saved["kind"], "gitui");
-    assert_eq!(
-        saved["command"],
-        json!([executable.canonicalize().unwrap()])
-    );
+    let record_path = data
+        .path()
+        .join("session-workspaces")
+        .join(&fixture.workspace_id)
+        .join("resume")
+        .join(&id);
+    let command = format!("{}\n", executable.display());
+    assert!(controller.write(b"cd repository\n").unwrap());
+    assert!(controller.write(command.as_bytes()).unwrap());
+    let saved = read_resume_record(&record_path, |record| record.is_object()).await;
     assert_eq!(saved["cwd"], json!(repository.canonicalize().unwrap()));
     assert!(controller.write(b"\x03").unwrap());
-    fixture
-        .wait_for_record(&key, |record| record.is_none())
-        .await;
+    read_resume_record(&record_path, Value::is_null).await;
     assert!(terminal.is_running());
 
-    assert!(controller.write(b"gitui\n").unwrap());
-    fixture
-        .wait_for_record(&key, |record| record.is_some())
-        .await;
+    assert!(controller.write(command.as_bytes()).unwrap());
+    read_resume_record(&record_path, |record| record.is_object()).await;
     fixture.state.shutdown().await;
     drop(controller);
     drop(fixture);
 
-    let recovered = PluginFixture::start(data.path(), &root).await;
+    let recovered =
+        PluginFixture::start_configured(data.path(), None, toml::from_str(&config).unwrap()).await;
     let (_, layout) = recovered
         .request(
             "GET",
@@ -321,6 +312,180 @@ async fn typed_gitui_is_captured_cleared_at_shell_and_restored_after_restart() {
     );
     assert_eq!(recovered.state.sessions.lock().await.len(), 1);
     recovered.state.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn signed_osc_report_restores_the_trusted_command() {
+    if Session::resume_user().is_none() {
+        return;
+    }
+    let data = tempfile::tempdir().unwrap();
+    let config = r#"
+[trust.reporter]
+command = ["reporter-not-on-path"]
+program_path = "/bin/cat"
+owner_executable = "/bin/sh"
+"#;
+    let fixture =
+        PluginFixture::start_configured(data.path(), None, toml::from_str(config).unwrap()).await;
+    let token_path = data.path().join("token");
+    let report_path = data.path().join("report");
+    let (status, info) = fixture.request("POST", "/api/sessions", &fixture.token, json!({
+        "cwd": data.path(),
+        "command": ["/bin/sh", "-c", "/bin/sh -c \"$1\" reporter \"$2\" \"$3\"; wait", "launcher", "umask 077; printf '%s %s' \"$$\" \"$OSC7577_TOKEN\" > \"$1\"; while read input; do cat \"$2\"; printf test-marker; done", token_path, report_path],
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{info}");
+    let id = info["id"].as_str().unwrap();
+    let terminal = fixture.state.sessions.lock().await[id].clone();
+    let controller = terminal.take_control().unwrap();
+    let (_, layout) = fixture
+        .request("GET", "/api/workspace/layout", &fixture.token, Value::Null)
+        .await;
+    let (status, body) = fixture.request("PUT", "/api/workspace/layout", &fixture.token, json!({
+        "revision": layout["revision"],
+        "snapshot": {"projects": [], "loose_tabs": [{
+            "id": TabId::new(), "layout": {"Leaf": {"cwd": data.path(), "session_id": id}}, "active_leaf": 0,
+        }]},
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let identity = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(contents) = tokio::fs::read_to_string(&token_path).await
+                && contents
+                    .split_once(' ')
+                    .is_some_and(|(_, token)| token.len() == 32)
+            {
+                return contents;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (pid, token) = identity.split_once(' ').unwrap();
+    let pid = pid.parse().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let command = ["reporter-not-on-path"];
+    let record_path = data
+        .path()
+        .join("session-workspaces")
+        .join(&fixture.workspace_id)
+        .join("resume")
+        .join(id);
+    let signed = osc7577::format_report(pid, now, command, None, token).unwrap();
+    let forged = osc7577::format_clear(pid, now, "not-the-pane-token").unwrap();
+    std::fs::write(
+        &report_path,
+        format!("{signed}{forged}\x1b]2;other-osc\x07"),
+    )
+    .unwrap();
+    let (_, mut output) = terminal.subscribe(0).unwrap();
+    assert!(controller.write(b"report\n").unwrap());
+    let displayed = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut displayed = Vec::new();
+        loop {
+            if let TerminalEvent::Output { data, .. } = output.recv().await.unwrap().event() {
+                displayed.extend_from_slice(data);
+            }
+            if displayed
+                .windows(b"test-marker".len())
+                .any(|window| window == b"test-marker")
+            {
+                return displayed;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!displayed.windows(7).any(|window| window == b"\x1b]7577;"));
+    assert!(
+        displayed
+            .windows(b"\x1b]2;other-osc\x07".len())
+            .any(|window| window == b"\x1b]2;other-osc\x07")
+    );
+    let saved = read_resume_record(&record_path, |record| record.is_object()).await;
+    assert_eq!(saved["source"]["Report"]["command"], json!(command));
+    let snapshot = terminal.resume_snapshot().unwrap();
+    assert_eq!(snapshot.process.pid, pid);
+    assert_ne!(terminal.foreground_process().unwrap().unwrap().pid, pid);
+    assert_eq!(
+        saved["source"]["Report"]["owner_executable"],
+        json!(Path::new("/bin/sh").canonicalize().unwrap())
+    );
+
+    let rejected =
+        osc7577::format_report(pid, now, ["/bin/sh", "-c", "sleep 99"], None, token).unwrap();
+    std::fs::write(&report_path, rejected).unwrap();
+    assert!(controller.write(b"reject\n").unwrap());
+    read_resume_record(&record_path, Value::is_null).await;
+    std::fs::write(&report_path, signed).unwrap();
+    assert!(controller.write(b"report\n").unwrap());
+    read_resume_record(&record_path, |record| record.is_object()).await;
+    fixture.state.shutdown().await;
+    fixture.state.shutdown().await;
+    let shutdown_record: Value =
+        serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
+    assert_eq!(
+        shutdown_record["source"]["Report"]["command"],
+        json!(command)
+    );
+    drop(controller);
+    drop(fixture);
+
+    let recovered =
+        PluginFixture::start_configured(data.path(), None, toml::from_str(config).unwrap()).await;
+    let terminal = recovered
+        .state
+        .sessions
+        .lock()
+        .await
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    assert_ne!(terminal.id, id);
+    let executable = Path::new("/bin/cat").canonicalize().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if terminal
+                .resume_snapshot()
+                .is_some_and(|snapshot| snapshot.process.executable == executable)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "Trusted command was not relaunched: {:?}",
+            terminal.foreground_process()
+        )
+    });
+    assert!(!record_path.exists());
+    recovered.state.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+async fn read_resume_record(path: &Path, matches: impl Fn(&Value) -> bool) -> Value {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(bytes) = tokio::fs::read(path).await
+                && let Ok(record) = serde_json::from_slice::<Value>(&bytes)
+                && matches(&record)
+            {
+                return record;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Native resume did not update its record")
 }
 
 #[tokio::test]
@@ -458,8 +623,23 @@ end }
 #[tokio::test]
 async fn reports_use_terminal_scoped_credentials_and_acknowledge_storage() {
     let data = tempfile::tempdir().unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins/restore");
-    let fixture = PluginFixture::start(data.path(), &root).await;
+    let root = tempfile::tempdir().unwrap();
+    PluginFixture::write_plugin(
+        root.path(),
+        "restore",
+        r#"
+marcterm.on_message(function(ctx, payload)
+    local key = "panels/" .. ctx.panel_key
+    if payload.type == "pi.closed" then
+        marcterm.storage:delete(key)
+        return { saved = false }
+    end
+    marcterm.storage:set(key, { locator = payload.locator, command = { "pi", "--session", payload.locator } })
+    return { saved = true }
+end)
+"#,
+    );
+    let fixture = PluginFixture::start(data.path(), root.path()).await;
     let token_file = data.path().join("report-token.json");
     let (status, session) = fixture.request("POST", "/api/sessions", &fixture.token, json!({
         "command": ["/bin/sh", "-c", "printf '%s' \"$MARCTERM_PLUGIN_TOKENS\" > \"$1\"; exec /bin/sh", "capture", token_file],

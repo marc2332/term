@@ -127,8 +127,10 @@ impl LocalServer {
             listener.local_addr().map_err(|error| error.to_string())?
         );
         let config = ServerConfig::load(None)?;
-        let state =
-            ServerState::new(Auth::new(directory.clone()), id.clone()).with_shell(config.shell);
+        config.validate()?;
+        let state = ServerState::new(Auth::new(directory.clone()), id.clone())
+            .with_shell(config.shell)
+            .with_resume(config.resume);
         state
             .initialize_plugins(config.plugins_dir, Some(endpoint.clone()))
             .await?;

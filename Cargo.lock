@@ -2735,7 +2735,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7518b930f6aeb75e871d32ce873c2ae46e35cef19b5a0b039d4337f651d897cd"
 dependencies = [
  "bstr",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
@@ -4280,8 +4280,10 @@ dependencies = [
  "marcterm-session",
  "marcterm-vm",
  "octocrab",
+ "osc7577",
  "rand 0.8.8",
  "reqwest 0.13.5",
+ "rustix 1.1.4",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4304,14 +4306,17 @@ dependencies = [
  "dirs",
  "hex",
  "marcterm-protocol",
+ "osc7577",
  "portable-pty",
  "rand 0.8.8",
  "rio-vt",
+ "rustix 1.1.4",
  "serde",
  "serde_json",
  "sysinfo",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -5116,6 +5121,18 @@ checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
 dependencies = [
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "osc7577"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7bb66a71119204b482ff3adfb779c702d4a58d3d3313855331452639ebe9e538"
+dependencies = [
+ "data-encoding",
+ "getrandom 0.4.3",
+ "sha2 0.11.1",
+ "subtle",
 ]
 
 [[package]]
