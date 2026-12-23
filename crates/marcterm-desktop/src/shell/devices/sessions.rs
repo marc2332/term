@@ -11,12 +11,31 @@ use crate::shell::{
         rename::use_rename,
         welcome_button,
     },
-    devices::{ClientNavigation, switcher::DevicePicker},
+    devices::{ClientNavigation, DeviceHome, switcher::DevicePicker},
 };
 
 #[derive(PartialEq)]
-pub struct SessionHome {
-    pub context: ClientContext,
+pub(in crate::shell) struct SessionsPage;
+
+impl Component for SessionsPage {
+    fn render(&self) -> impl IntoElement {
+        let context = use_hook(ClientContext::get);
+
+        if context
+            .read()
+            .current()
+            .is_some_and(|device| device.connection.is_some())
+        {
+            SessionHome { context }.into_element()
+        } else {
+            DeviceHome.into_element()
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct SessionHome {
+    context: ClientContext,
 }
 
 impl Component for SessionHome {

@@ -6,17 +6,22 @@ mod welcome;
 
 use freya::prelude::*;
 use freya::radio::*;
+use freya::router::{Outlet, RouterContext};
 use marcterm_ui::ModalHost;
+use marcterm_ui::remote::ClientContext;
 use marcterm_ui::state::{AppAction, AppChannel, Axis, Modal};
+use marcterm_ui::workspace::ServerWorkspace;
 
 use crate::shell::workspace::{
     panel::AltHeld,
     shortcuts::Shortcut,
     tab_bar::TabBar,
-    tab_content::{ExpandedPanel, TabContent},
+    tab_content::ExpandedPanel,
     welcome::{Welcome, remove_button},
 };
-use crate::shell::{PAGE_PADDING, chrome::Titlebar, settings_window::SettingsModal};
+use crate::shell::{PAGE_PADDING, chrome::Titlebar, routes::Route, settings_window::SettingsModal};
+
+pub(super) use tab_content::{EmptyTab, TabContent};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct WorkspaceViewport {
@@ -40,7 +45,28 @@ impl CtrlHeld {
 }
 
 #[derive(PartialEq)]
-pub(super) struct DesktopWorkspace;
+pub(super) struct WorkspacePage;
+
+impl Component for WorkspacePage {
+    fn render(&self) -> impl IntoElement {
+        let context = use_hook(ClientContext::get);
+
+        let workspace = context
+            .read()
+            .current()
+            .and_then(|device| device.workspace.clone());
+
+        rect().expanded().map(workspace, |el, workspace| {
+            el.child(ServerWorkspace {
+                workspace,
+                child: DesktopWorkspace.into_element(),
+            })
+        })
+    }
+}
+
+#[derive(PartialEq)]
+struct DesktopWorkspace;
 
 impl Component for DesktopWorkspace {
     fn render(&self) -> impl IntoElement {
@@ -54,6 +80,36 @@ impl Component for DesktopWorkspace {
         use_provide_context(move || expanded_panel);
 
         let mut radio = use_radio(AppChannel::Tabs);
+        let router = use_hook(RouterContext::get);
+        let mut previous_route = None;
+        use_side_effect(move || {
+            let route = router.current::<Route>();
+            if !route.is_workspace() {
+                return;
+            }
+
+            let state = radio.read();
+            let active_tab = state.active_tab().map(|tab| tab.id);
+            let requested_tab = route.tab_id();
+            // A new route selects its tab, while model changes update the current route.
+            let select_tab = if previous_route != Some(route) {
+                requested_tab
+                    .filter(|&tab_id| active_tab != Some(tab_id) && state.tab(tab_id).is_some())
+            } else {
+                None
+            };
+            drop(state);
+
+            previous_route = Some(route);
+            if let Some(tab_id) = select_tab {
+                radio.write().switch_to_tab(tab_id);
+            } else if active_tab != requested_tab {
+                let target =
+                    active_tab.map_or(Route::Workspace, |tab_id| Route::WorkspaceTab { tab_id });
+                previous_route = Some(target);
+                router.replace(target);
+            }
+        });
 
         // Alt enables panel dragging.
         let mut alt_held = use_state(|| false);
@@ -102,8 +158,20 @@ impl Component for DesktopWorkspace {
                 Shortcut::AddProject => {
                     radio.write().modal = Some(Modal::AddProject);
                 }
-                Shortcut::NextTab => radio.write().next_tab(),
-                Shortcut::PrevTab => radio.write().prev_tab(),
+                Shortcut::NextTab | Shortcut::PrevTab => {
+                    let active_tab = {
+                        let mut state = radio.write();
+                        if shortcut == Shortcut::NextTab {
+                            state.next_tab();
+                        } else {
+                            state.prev_tab();
+                        }
+                        state.active_tab().map(|tab| tab.id)
+                    };
+                    if let Some(tab_id) = active_tab {
+                        router.push(Route::WorkspaceTab { tab_id });
+                    }
+                }
                 Shortcut::SplitVertical => expanded_panel.split(radio, Axis::Vertical),
                 Shortcut::SplitHorizontal => expanded_panel.split(radio, Axis::Horizontal),
                 Shortcut::ClosePanel => {
@@ -179,7 +247,7 @@ impl Component for DesktopWorkspace {
                                 rect()
                                     .width(Size::flex(1.))
                                     .height(Size::fill())
-                                    .child(TabContent),
+                                    .child(Outlet::<Route>::new()),
                             )
                             .into_element()
                     } else {
@@ -190,7 +258,10 @@ impl Component for DesktopWorkspace {
                                     .min_size(138.)
                                     .child(TabBar),
                             )
-                            .panel(ResizablePanel::new(PanelSize::percent(100.)).child(TabContent))
+                            .panel(
+                                ResizablePanel::new(PanelSize::percent(100.))
+                                    .child(Outlet::<Route>::new()),
+                            )
                             .into_element()
                     }),
             )

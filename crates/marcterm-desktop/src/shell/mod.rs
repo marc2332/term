@@ -1,18 +1,20 @@
 mod chrome;
 mod devices;
+mod routes;
 mod settings_window;
 mod workspace;
 
 use std::path::PathBuf;
 
+use freya::components::NativeRouterExt;
 use freya::prelude::*;
+use freya::router::{Outlet, Router, RouterConfig};
 use marcterm_ui::remote::{ClientContext, ClientRuntime};
-use marcterm_ui::workspace::ServerWorkspace;
 use marcterm_ui::{AppBackdrop, AppTheme};
 
 use self::chrome::Titlebar;
-use self::devices::{ClientNavigation, DeviceDialog, DeviceHome, SessionHome};
-use self::workspace::DesktopWorkspace;
+use self::devices::{ClientNavigation, DeviceDialog};
+use self::routes::Route;
 
 const PAGE_PADDING: f32 = 8.;
 
@@ -40,7 +42,7 @@ impl Component for DesktopShell {
         ClientRuntime {
             only_active_worktrees_by_default: false,
             profile_path: self.profile_path.clone(),
-            child: ClientView.into_element(),
+            child: Router::<Route>::new(RouterConfig::default).into_element(),
         }
     }
 }
@@ -52,22 +54,11 @@ impl Component for ClientView {
     fn render(&self) -> impl IntoElement {
         let navigation = ClientNavigation::provide();
         let context = use_hook(ClientContext::get);
-        let home = navigation.is_home();
-        let (workspace, error, profiles_loading, connected) = {
-            let model = context.read();
-            (
-                model
-                    .current()
-                    .filter(|_| !home)
-                    .and_then(|device| device.workspace.clone()),
-                model.error.clone(),
-                model.profiles_loading,
-                model
-                    .current()
-                    .is_some_and(|device| device.connection.is_some()),
-            )
-        };
-        rect().expanded().child(AppBackdrop).child(
+        use_side_effect(move || navigation.sync_workspace_route(context));
+
+        let error = context.read().error.clone();
+
+        rect().expanded().native_router().child(AppBackdrop).child(
             rect()
                 .expanded()
                 .vertical()
@@ -76,40 +67,42 @@ impl Component for ClientView {
                 .map(error, |el, error| {
                     el.child(rect().padding(10.).background((90, 35, 35)).child(error))
                 })
-                .child(if let Some(workspace) = workspace {
-                    ServerWorkspace {
-                        workspace,
-                        child: DesktopWorkspace.into_element(),
-                    }
-                    .into_element()
-                } else {
-                    rect()
-                        .expanded()
-                        .vertical()
-                        .content(Content::flex())
-                        .overflow(Overflow::Clip)
-                        .child(
-                            rect()
-                                .expanded()
-                                .vertical()
-                                .content(Content::flex())
-                                .padding(PAGE_PADDING)
-                                .child(Titlebar::Standard)
-                                .child(if profiles_loading {
-                                    rect()
-                                        .expanded()
-                                        .center()
-                                        .child("Loading saved devices…")
-                                        .into_element()
-                                } else if connected && !home {
-                                    SessionHome { context }.into_element()
-                                } else {
-                                    DeviceHome { context }.into_element()
-                                }),
-                        )
-                        .into_element()
-                })
+                .child(Outlet::<Route>::new())
                 .child(rect().layer(Layer::OverlayLevel(4)).child(DeviceDialog)),
         )
+    }
+}
+
+#[derive(PartialEq)]
+struct Lobby;
+
+impl Component for Lobby {
+    fn render(&self) -> impl IntoElement {
+        let context = use_hook(ClientContext::get);
+
+        let profiles_loading = context.read().profiles_loading;
+
+        rect()
+            .expanded()
+            .vertical()
+            .content(Content::flex())
+            .overflow(Overflow::Clip)
+            .child(
+                rect()
+                    .expanded()
+                    .vertical()
+                    .content(Content::flex())
+                    .padding(PAGE_PADDING)
+                    .child(Titlebar::Standard)
+                    .child(if profiles_loading {
+                        rect()
+                            .expanded()
+                            .center()
+                            .child("Loading saved devices…")
+                            .into_element()
+                    } else {
+                        Outlet::<Route>::new().into_element()
+                    }),
+            )
     }
 }

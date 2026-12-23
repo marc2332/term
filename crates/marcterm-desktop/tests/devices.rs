@@ -1928,6 +1928,12 @@ fn original_workspace_and_sessions_survive_switching_servers() {
     });
     assert!(!first.sessions()[0].exited);
     assert!(!second.sessions()[0].exited);
+
+    click_label(&mut runner, "Device Alpha");
+    wait_for(&mut runner, |runner| terminal_count(runner) == 1);
+    assert_eq!(first.sessions()[0].id, first_id);
+    manage_sessions(&mut runner);
+    assert_eq!(terminal_count(&runner), 0);
 }
 
 #[test]
@@ -2606,6 +2612,51 @@ fn panel_expansion_preserves_layout_and_terminal_sessions() {
             && server.sessions().len() == 3
             && !label_exists(runner, "Connecting to server…")
     });
+    let new_panel = panels(&runner)[0].0;
+    runner.send_event(PlatformEvent::Keyboard {
+        name: KeyboardEventName::KeyDown,
+        key: Key::Character("b".into()),
+        code: Code::KeyB,
+        modifiers: Modifiers::ALT,
+    });
+    let original_visible = |runner: &TestingRunner| {
+        let visible = panels(runner);
+        visible.len() == original.len()
+            && original
+                .iter()
+                .all(|(id, _)| visible.iter().any(|(visible_id, _)| visible_id == id))
+    };
+    let new_visible = |runner: &TestingRunner| {
+        let visible = panels(runner);
+        visible.len() == 1 && visible[0].0 == new_panel
+    };
+    click_label(&mut runner, "1");
+    wait_for(&mut runner, original_visible);
+    for button in [MouseButton::Back, MouseButton::Forward] {
+        runner.send_event(PlatformEvent::Mouse {
+            name: MouseEventName::MouseUp,
+            cursor: (5., 5.).into(),
+            button: Some(button),
+        });
+        wait_for(&mut runner, |runner| {
+            if button == MouseButton::Back {
+                new_visible(runner)
+            } else {
+                original_visible(runner)
+            }
+        });
+    }
+    runner.click_at(panels(&runner)[0].1.center().to_f64());
+    runner.sync_and_update();
+    runner.send_event(PlatformEvent::Keyboard {
+        name: KeyboardEventName::KeyDown,
+        key: Key::Named(NamedKey::Tab),
+        code: Code::Tab,
+        modifiers: Modifiers::CONTROL,
+    });
+    wait_for(&mut runner, new_visible);
+    runner.click_at(panels(&runner)[0].1.center().to_f64());
+    runner.sync_and_update();
     shortcut(
         &mut runner,
         "w",

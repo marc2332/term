@@ -22,8 +22,19 @@ impl ExpandedPanel {
     }
 }
 
-#[derive(PartialEq, Clone, Copy)]
-pub struct TabContent;
+#[derive(PartialEq)]
+pub(crate) struct EmptyTab;
+
+impl Component for EmptyTab {
+    fn render(&self) -> impl IntoElement {
+        rect().expanded()
+    }
+}
+
+#[derive(PartialEq)]
+pub(crate) struct TabContent {
+    pub tab_id: TabId,
+}
 
 impl Component for TabContent {
     fn render(&self) -> impl IntoElement {
@@ -50,7 +61,7 @@ impl Component for TabContent {
         let font_size = state.font_size;
         let font_family = state.font_family.as_deref();
 
-        if let Some(tab) = state.tabs.get(state.active_tab) {
+        if let Some(tab) = state.tab(self.tab_id) {
             let expanded = expanded_panel
                 .read()
                 .filter(|(tab_id, panel_id)| {

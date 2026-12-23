@@ -2,11 +2,13 @@ use freya::icons::lucide;
 use freya::material_design::RippleExt;
 use freya::prelude::*;
 use freya::radio::*;
+use freya::router::RouterContext;
 use freya_gestures::LongPress;
 use rio_vt::event::ProgressReport;
 
 use crate::shell::chrome::menu::{menu_item, menu_separator};
 use crate::shell::chrome::rename::use_rename;
+use crate::shell::routes::Route;
 use crate::shell::workspace::tab_bar::menus::{copy_path_item, show_sidebar_menu};
 use marcterm_ui::ProgramIcon;
 use marcterm_ui::state::{AppAction, AppChannel, AppRadio, TabId};
@@ -55,6 +57,7 @@ impl Component for TabButton {
         let is_active = self.is_active;
         let theme = use_theme();
         let mut radio = use_radio(AppChannel::Tabs);
+        let router = use_hook(RouterContext::get);
         let mut hovered = use_state(|| false);
         let rename =
             use_rename(move |name| radio.async_apply(AppAction::RenameTab { tab_id, name }));
@@ -162,7 +165,7 @@ impl Component for TabButton {
 
         let on_press = move |_: Event<PressEventData>| {
             if !is_editing {
-                radio.write().switch_to_tab(tab_id);
+                router.push(Route::WorkspaceTab { tab_id });
             }
         };
 

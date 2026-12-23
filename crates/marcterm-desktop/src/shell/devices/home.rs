@@ -12,9 +12,7 @@ const CARD_SIZE: f32 = 152.;
 const CARD_GAP: f32 = 12.;
 
 #[derive(PartialEq)]
-pub struct DeviceHome {
-    pub context: ClientContext,
-}
+pub struct DeviceHome;
 
 impl DeviceHome {
     fn action_tile(theme: &Theme) -> Button {
@@ -52,7 +50,7 @@ impl DeviceHome {
 
 impl Component for DeviceHome {
     fn render(&self) -> impl IntoElement {
-        let context = self.context;
+        let context = use_hook(ClientContext::get);
         let navigation = use_hook(ClientNavigation::get);
         let launcher = use_hook(LocalServerLauncher::get);
         let theme = use_theme();

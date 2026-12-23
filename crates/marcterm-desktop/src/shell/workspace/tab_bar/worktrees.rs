@@ -2,10 +2,12 @@ use freya::icons::lucide;
 use freya::material_design::RippleExt;
 use freya::prelude::*;
 use freya::radio::*;
+use freya::router::RouterContext;
 use freya_gestures::LongPress;
 use marcterm_projects::Worktree;
 use marcterm_ui::WorkspaceRow;
 
+use crate::shell::routes::Route;
 use crate::shell::workspace::tab_bar::menus::{project_menu, show_sidebar_menu, worktree_menu};
 use marcterm_ui::state::{AppAction, AppChannel, AppState, ProjectId, TabId};
 
@@ -217,6 +219,7 @@ impl Component for WorktreeRow {
         let tab = self.tab;
         let tab_id = tab.map(|t| t.id);
         let mut radio = use_radio(AppChannel::Tabs);
+        let router = use_hook(RouterContext::get);
 
         let theme = use_theme();
         let is_open = tab.is_some();
@@ -243,9 +246,7 @@ impl Component for WorktreeRow {
         let on_press = {
             let path = worktree.path.clone();
             move |_: Event<PressEventData>| match tab {
-                Some(tab) => {
-                    radio.write().switch_to_tab(tab.id);
-                }
+                Some(tab) => router.push(Route::WorkspaceTab { tab_id: tab.id }),
                 None => radio.async_apply(AppAction::OpenWorktree {
                     project: project_id,
                     path: path.clone(),
