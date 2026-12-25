@@ -21,9 +21,12 @@ pub struct WorkspaceRow {
     pull_request: Option<PullRequestInfo>,
     progress: Option<ProgressReport>,
     trailing: Option<Element>,
+    desktop_worktree: bool,
 }
 
 impl WorkspaceRow {
+    pub const WORKTREE_TITLE_SIZE: f32 = 13.;
+
     pub fn new(title: impl Into<String>, icon: impl IntoElement) -> Self {
         Self {
             title: title.into(),
@@ -36,6 +39,7 @@ impl WorkspaceRow {
             pull_request: None,
             progress: None,
             trailing: None,
+            desktop_worktree: false,
         }
     }
 
@@ -46,19 +50,18 @@ impl WorkspaceRow {
     }
 
     pub fn for_worktree(worktree: &Worktree, tab: Option<&Tab>) -> Self {
-        let icon = if let Some(tab) = tab {
-            tab.program_icon().into_element()
+        let open = tab.is_some();
+        let icon = SvgViewer::new(if open {
+            lucide::folder_git_2()
+        } else if worktree.is_main {
+            lucide::house()
         } else {
-            SvgViewer::new(if worktree.is_main {
-                lucide::house()
-            } else {
-                lucide::git_branch()
-            })
-            .width(Size::px(14.))
-            .height(Size::px(14.))
-            .theme_stroke()
-            .into_element()
-        };
+            lucide::git_branch()
+        })
+        .width(Size::px(14.))
+        .height(Size::px(14.))
+        .theme_stroke()
+        .maybe(open, |icon| icon.a11y_alt("Git worktree"));
         let mut row = Self::new(&worktree.name, icon)
             .age(tab.map_or_else(
                 || worktree.last_commit.and_then(|time| time.elapsed().ok()),
@@ -74,6 +77,13 @@ impl WorkspaceRow {
         } else {
             0
         });
+        row
+    }
+
+    pub fn for_desktop_worktree(worktree: &Worktree, tab: Option<&Tab>) -> Self {
+        let mut row = Self::for_worktree(worktree, tab).progress(None);
+        row.age = worktree.last_commit.and_then(|time| time.elapsed().ok());
+        row.desktop_worktree = true;
         row
     }
 
@@ -123,6 +133,47 @@ impl WorkspaceRow {
         }
     }
 
+    fn desktop_metadata(&self, width: f32, scale: f32) -> Rect {
+        let age = self.age.map(Self::format_age);
+        let diff = self.diff;
+        let pull_request = self.pull_request.clone();
+        let details = [
+            diff.map(|diff| format!("+{} / −{}", diff.added, diff.removed)),
+            age.as_ref().map(|age| format!("Last commit: {age}")),
+            pull_request.as_ref().map(|pull_request| {
+                format!("PR #{} {:?}", pull_request.number, pull_request.status)
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+        let metrics = width / scale;
+        let show_age = metrics >= 145.;
+        let show_pr = metrics >= 192.;
+        let muted = (130, 130, 130);
+        let metadata = rect()
+            .horizontal()
+            .cross_align(Alignment::Center)
+            .spacing(4.)
+            .maybe(show_pr, |row| {
+                row.maybe_child(pull_request.map(Self::pull_request_badge))
+            })
+            .maybe(show_age, |row| {
+                row.maybe_child(age.map(|age| {
+                    label()
+                        .caption()
+                        .text(age)
+                        .width(Size::px(24. * scale))
+                        .text_align(TextAlign::End)
+                        .color(muted)
+                }))
+            });
+        rect().maybe(!details.is_empty(), |row| {
+            row.a11y_alt(details).child(metadata)
+        })
+    }
+
     fn pull_request_badge(pull_request: PullRequestInfo) -> impl IntoElement {
         let (background, color) = match pull_request.status {
             PullRequestStatus::Open => ((65, 80, 72), (160, 220, 175)),
@@ -147,6 +198,14 @@ impl WorkspaceRow {
 impl ComponentOwned for WorkspaceRow {
     fn render(self) -> impl IntoElement {
         let theme = use_theme();
+        let mut width = use_state(|| 0.);
+        let desktop_worktree = self.desktop_worktree;
+        let desktop_metadata = desktop_worktree.then(|| {
+            let scale = *theme.read().get_var::<f32>(TextRole::Caption.key()) / 12.;
+            self.desktop_metadata(width(), scale.max(0.5))
+        });
+        let on_sized =
+            move |event: Event<SizedEventData>| width.set_if_modified(event.area.width());
         let muted_color = self
             .muted_title
             .then(|| theme.read().color(ColorRole::TextPlaceholder));
@@ -154,7 +213,7 @@ impl ComponentOwned for WorkspaceRow {
         let title = self.title_editor.unwrap_or_else(|| {
             if let Some(prefix) = self.title_prefix {
                 paragraph()
-                    .font_size(13.)
+                    .font_size(Self::WORKTREE_TITLE_SIZE)
                     .width(Size::flex(1.))
                     .max_lines(1)
                     .text_overflow(TextOverflow::Ellipsis)
@@ -179,6 +238,7 @@ impl ComponentOwned for WorkspaceRow {
             .content(Content::flex())
             .cross_align(Alignment::Center)
             .spacing(6.)
+            .maybe(desktop_worktree, |row| row.on_sized(on_sized))
             .child(rect().width(Size::px(28.)).center().child(self.icon))
             .child(
                 rect()
@@ -191,22 +251,28 @@ impl ComponentOwned for WorkspaceRow {
                             .cross_align(Alignment::Center)
                             .spacing(4.)
                             .child(title)
-                            .map(self.pull_request, |el, pull_request| {
-                                el.child(Self::pull_request_badge(pull_request))
-                            })
+                            .maybe_child(desktop_metadata)
+                            .map(
+                                self.pull_request.filter(|_| !desktop_worktree),
+                                |el, pull_request| el.child(Self::pull_request_badge(pull_request)),
+                            )
                             .map(self.progress, |el, report| {
                                 el.child(TerminalProgress { report })
                             })
-                            .map(self.age.filter(|_| self.progress.is_none()), |el, age| {
-                                el.child(
-                                    label()
-                                        .text(Self::format_age(age))
-                                        .width(Size::px(30.))
-                                        .text_align(TextAlign::Center)
-                                        .caption()
-                                        .color((130, 130, 130)),
-                                )
-                            })
+                            .map(
+                                self.age
+                                    .filter(|_| !desktop_worktree && self.progress.is_none()),
+                                |el, age| {
+                                    el.child(
+                                        label()
+                                            .text(Self::format_age(age))
+                                            .width(Size::px(30.))
+                                            .text_align(TextAlign::Center)
+                                            .caption()
+                                            .color((130, 130, 130)),
+                                    )
+                                },
+                            )
                             .maybe_child(self.trailing),
                     )
                     .map(self.diff, |el, diff| {

@@ -6,6 +6,8 @@ use freya_gestures::LongPress;
 use crate::shell::chrome::menu::menu_item;
 use crate::shell::chrome::rename::use_rename;
 use crate::shell::workspace::tab_bar::menus::show_sidebar_menu;
+use crate::shell::workspace::tab_bar::{LEADING_INSET, TRAILING_INSET};
+use marcterm_ui::WorkspaceRow;
 use marcterm_ui::state::{AppAction, AppChannel, AppRadio, AppState, ProjectId};
 
 #[derive(PartialEq, Clone, Copy)]
@@ -139,6 +141,7 @@ impl Component for GroupRow {
                 .theme_font_size(TextRole::Control)
                 .content(Content::flex())
                 .cross_align(Alignment::Center)
+                .padding((0., TRAILING_INSET, 0., LEADING_INSET))
                 .spacing(6.)
                 .child(
                     rect().width(Size::px(28.)).center().child(
@@ -153,6 +156,7 @@ impl Component for GroupRow {
                 } else {
                     label()
                         .text(name.clone())
+                        .font_size(WorkspaceRow::WORKTREE_TITLE_SIZE)
                         .width(Size::flex(1.))
                         .max_lines(1)
                         .text_overflow(TextOverflow::Ellipsis)

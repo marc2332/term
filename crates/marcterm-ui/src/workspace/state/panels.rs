@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use freya::prelude::{AccessibilityId, AccessibilityIdExt, TaskHandle};
 use freya::terminal::{TerminalError, TerminalHandle, TerminalId};
-use marcterm_protocol::WorkspacePanel;
+use marcterm_protocol::{AgentPanel, TabId, WorkspacePanel};
 
 use crate::workspace::WorkspaceBackend;
 use crate::workspace::state::NavDirection;
@@ -35,7 +35,12 @@ pub enum Axis {
 
 #[derive(Clone, PartialEq)]
 pub enum PanelNode {
-    Leaf(AccessibilityId, TerminalHandle, Option<Rc<PanelTask>>),
+    Leaf(
+        AccessibilityId,
+        TerminalHandle,
+        Option<Rc<PanelTask>>,
+        Option<AgentPanel>,
+    ),
     Horizontal(Box<PanelNode>, Box<PanelNode>),
     Vertical(Box<PanelNode>, Box<PanelNode>),
 }
@@ -46,15 +51,16 @@ impl PanelNode {
         backend: Rc<WorkspaceBackend>,
     ) -> Result<(AccessibilityId, Self), TerminalError> {
         let id = AccessibilityId::new_unique();
-        let handle = connect_terminal(backend, cwd, None)?;
-        Ok((id, PanelNode::Leaf(id, handle, None)))
+        let handle = connect_terminal(backend, cwd, None, None)?;
+        Ok((id, PanelNode::Leaf(id, handle, None, None)))
     }
 
     pub(super) fn workspace_layout(&self, backend: &WorkspaceBackend) -> Option<WorkspacePanel> {
         Some(match self {
-            Self::Leaf(_, handle, _) => WorkspacePanel::Leaf {
+            Self::Leaf(_, handle, _, agent) => WorkspacePanel::Leaf {
                 cwd: handle.cwd().or_else(|| backend.cwd(handle.id())),
                 session_id: backend.session_id(handle.id())?,
+                agent: agent.clone(),
             },
             Self::Horizontal(first, second) => WorkspacePanel::Horizontal(
                 Box::new(first.workspace_layout(backend)?),
@@ -204,14 +210,14 @@ impl PanelNode {
 
     pub fn leaf_handle(&self) -> Option<&TerminalHandle> {
         match self {
-            PanelNode::Leaf(_, h, _) => Some(h),
+            PanelNode::Leaf(_, h, ..) => Some(h),
             _ => None,
         }
     }
 
     pub fn panel_task(&self, id: AccessibilityId) -> Option<Rc<PanelTask>> {
         match self {
-            PanelNode::Leaf(pid, _, task) if *pid == id => task.clone(),
+            PanelNode::Leaf(pid, _, task, _) if *pid == id => task.clone(),
             PanelNode::Leaf(..) => None,
             PanelNode::Horizontal(a, b) | PanelNode::Vertical(a, b) => {
                 a.panel_task(id).or_else(|| b.panel_task(id))
@@ -221,7 +227,7 @@ impl PanelNode {
 
     pub fn set_task(&mut self, id: AccessibilityId, task: Rc<PanelTask>) {
         match self {
-            PanelNode::Leaf(pid, _, t) if *pid == id => *t = Some(task),
+            PanelNode::Leaf(pid, _, t, _) if *pid == id => *t = Some(task),
             PanelNode::Leaf(..) => {}
             PanelNode::Horizontal(a, b) | PanelNode::Vertical(a, b) => {
                 a.set_task(id, task.clone());
@@ -232,11 +238,39 @@ impl PanelNode {
 
     pub fn handle(&self, id: AccessibilityId) -> Option<&TerminalHandle> {
         match self {
-            PanelNode::Leaf(pid, h, _) if *pid == id => Some(h),
+            PanelNode::Leaf(pid, h, ..) if *pid == id => Some(h),
             PanelNode::Leaf(..) => None,
             PanelNode::Horizontal(a, b) | PanelNode::Vertical(a, b) => {
                 a.handle(id).or_else(|| b.handle(id))
             }
+        }
+    }
+
+    pub fn leaf(&self, target: AccessibilityId) -> Option<&Self> {
+        match self {
+            Self::Leaf(id, ..) => (*id == target).then_some(self),
+            Self::Horizontal(first, second) | Self::Vertical(first, second) => {
+                first.leaf(target).or_else(|| second.leaf(target))
+            }
+        }
+    }
+
+    pub fn agent_panel(&self, panel_id: TabId) -> Option<AccessibilityId> {
+        match self {
+            Self::Leaf(id, _, _, agent) => agent
+                .as_ref()
+                .filter(|agent| agent.panel_id == panel_id)
+                .map(|_| *id),
+            Self::Horizontal(first, second) | Self::Vertical(first, second) => first
+                .agent_panel(panel_id)
+                .or_else(|| second.agent_panel(panel_id)),
+        }
+    }
+
+    pub fn agent(&self) -> Option<&AgentPanel> {
+        match self {
+            Self::Leaf(_, _, _, agent) => agent.as_ref(),
+            _ => None,
         }
     }
 
@@ -252,7 +286,7 @@ impl PanelNode {
 
     pub fn visit_leaves(&self, visitor: &mut impl FnMut(&Self, AccessibilityId, &TerminalHandle)) {
         match self {
-            Self::Leaf(id, handle, _) => visitor(self, *id, handle),
+            Self::Leaf(id, handle, ..) => visitor(self, *id, handle),
             Self::Horizontal(first, second) | Self::Vertical(first, second) => {
                 first.visit_leaves(visitor);
                 second.visit_leaves(visitor);

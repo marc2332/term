@@ -2,7 +2,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use freya::icons::lucide;
+use freya::material_design::RippleExt;
 use freya::prelude::*;
+use freya_gestures::LongPress;
 use marcterm_projects::Worktree;
 
 use freya::radio::RadioAsyncReducer;
@@ -24,6 +26,31 @@ pub(crate) fn show_sidebar_menu(menu: Menu, from_down: bool) {
     } else {
         ContextMenu::open(menu);
     }
+}
+
+pub(super) fn with_sidebar_menu(
+    button: Button,
+    open_menu: Option<EventHandler<bool>>,
+) -> LongPress {
+    let enabled = open_menu.is_some();
+    let touch_menu = open_menu.clone();
+    let on_pointer_down = move |event: Event<PointerEventData>| {
+        if let PointerEventData::Mouse(mouse) = event.data()
+            && mouse.button == Some(MouseButton::Right)
+            && let Some(open_menu) = &open_menu
+        {
+            open_menu.call(true);
+        }
+    };
+    let on_long_press = move |_| {
+        if let Some(open_menu) = &touch_menu {
+            open_menu.call(false);
+        }
+    };
+
+    LongPress::new(on_long_press)
+        .enabled(enabled)
+        .child(button.on_pointer_down(on_pointer_down).ripple())
 }
 
 fn archive_worktrees_menu(radio: AppRadio, id: ProjectId) -> SubMenu {

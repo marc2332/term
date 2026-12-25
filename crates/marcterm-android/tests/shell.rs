@@ -8,6 +8,10 @@ use freya::prelude::*;
 use freya_testing::prelude::*;
 use marcterm_android::shell::{AndroidEnvironment, AndroidShell, KeyboardControl};
 use marcterm_client::Connection;
+use marcterm_protocol::{
+    AgentIcon, AgentProfileDraft, AgentTarget, LaunchAgentRequest, TabId, UpdateAgentProfile,
+    WorkspaceCommand, WorkspaceLayout, WorkspacePanel, WorkspaceTab,
+};
 use marcterm_secrets::Secrets;
 use marcterm_server::api::{ServerState, router};
 use marcterm_server::auth::Auth;
@@ -376,6 +380,235 @@ fn routes_keep_the_measured_terminal_attached() {
         label(runner, "New Terminal").is_some()
     });
     assert!(terminal(&runner).is_none());
+    drop(runner);
+    runtime.block_on(server.shutdown());
+}
+
+#[test]
+fn workspace_shows_both_worktree_agents() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
+    let directory = tempfile::tempdir().unwrap();
+    let repository = directory.path().join("Bot project");
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .arg(&repository)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let key = ApiKeys::new(directory.path().into())
+        .create("Android bot test")
+        .unwrap()
+        .1;
+    let id = "android-bot-test-server";
+    let server = ServerState::new(Auth::new(directory.path().into()), id.into());
+    let (connection, profile_path, tab_id, bots, shell_id) = runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let application = router(server.clone());
+        tokio::spawn(async move { axum::serve(listener, application).await.unwrap() });
+        let connection = Connection::connect(&endpoint, &key, Some(id))
+            .await
+            .unwrap();
+        let workspace = connection
+            .create_workspace_session("Bot workspace")
+            .await
+            .unwrap();
+        let scoped = connection.for_workspace_session(&workspace.id).unwrap();
+        let shell = scoped
+            .create_session(Some(repository.to_string_lossy().into_owned()))
+            .await
+            .unwrap();
+        let tab_id = TabId::new();
+        scoped
+            .control()
+            .await
+            .send_workspace_command(WorkspaceCommand::OpenTab {
+                project: Some(repository.clone()),
+                tab: WorkspaceTab {
+                    id: tab_id,
+                    worktree: Some(repository.clone()),
+                    custom_title: None,
+                    group: None,
+                    layout: WorkspacePanel::Leaf {
+                        cwd: Some(repository.clone()),
+                        session_id: shell.id.clone(),
+                        agent: None,
+                    },
+                    active_leaf: 0,
+                },
+            })
+            .await
+            .unwrap();
+        let mut bots = Vec::new();
+        for (name, standalone, icon) in [
+            ("Builder", false, AgentIcon::Claude),
+            ("Reviewer", false, AgentIcon::OpenCode),
+            ("Scout", true, AgentIcon::Robot),
+        ] {
+            let profile = scoped
+                .create_agent_profile(&AgentProfileDraft {
+                    name: name.into(),
+                    icon: Some(icon),
+                    executable: "/bin/sh".into(),
+                    args: Vec::new(),
+                })
+                .await
+                .unwrap();
+            let document = scoped
+                .launch_agent(&LaunchAgentRequest {
+                    target: if standalone {
+                        AgentTarget::Standalone
+                    } else {
+                        AgentTarget::WorktreeSplit {
+                            project: repository.clone(),
+                            worktree: repository.clone(),
+                            target_session_id: shell.id.clone(),
+                            vertical: false,
+                        }
+                    },
+                    panel_id: TabId::new(),
+                    profile_id: profile.id,
+                })
+                .await
+                .unwrap();
+            let workspace: WorkspaceLayout =
+                serde_json::from_value(document.snapshot.unwrap()).unwrap();
+            let terminal = workspace
+                .session_ids()
+                .into_iter()
+                .find(|terminal| terminal != &shell.id && !bots.contains(terminal))
+                .unwrap();
+            bots.push(terminal);
+            if standalone {
+                scoped
+                    .update_agent_profile(
+                        profile.id,
+                        &UpdateAgentProfile {
+                            revision: profile.revision,
+                            draft: AgentProfileDraft {
+                                icon: Some(AgentIcon::Pi),
+                                ..profile.draft
+                            },
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        let path = directory.path().join("devices.json");
+        DeviceProfile::save(
+            &path,
+            &[DeviceProfile {
+                id: id.into(),
+                name: "Bot test device".into(),
+                endpoint,
+            }],
+        )
+        .await
+        .unwrap();
+        (scoped, path, tab_id, bots, shell.id)
+    });
+    let owners = runtime.block_on(async {
+        let sessions = server.sessions.lock().await;
+        bots.iter()
+            .map(|id| sessions[id].take_control().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let secrets = Secrets::with_store(keyring_core::mock::Store::new().unwrap());
+    secrets.save(id, &key).unwrap();
+    let (mut runner, _) = TestingRunner::new(
+        move || AndroidShell {
+            profile_path: profile_path.clone(),
+            environment: AndroidEnvironment {
+                keyboard_height: 0_f32.into(),
+                safe_area: Gaps::new(0., 0., 24., 0.).into(),
+                back_requests: None,
+            },
+        },
+        (VIEWPORT_WIDTH as f32, 840.).into(),
+        move |runner| {
+            runner.provide_root_context(|| secrets);
+        },
+        1.,
+    );
+    wait(&mut runner, |runner| {
+        label(runner, "Bot test device").is_some()
+    });
+    click(&mut runner, "Bot test device");
+    click(&mut runner, "Bot workspace");
+    wait(&mut runner, |runner| {
+        label(runner, "Builder").is_some() && label(runner, "Reviewer").is_some()
+    });
+    wait(&mut runner, |runner| label(runner, "Pi Agent").is_some());
+    let standalone_icons = runner.find_many(|node, element| {
+        (element.accessibility().builder.label() == Some("Pi Agent") && node.is_visible())
+            .then_some(())
+    });
+    assert_eq!(standalone_icons.len(), 2);
+    assert!(label(&runner, "Robot").is_none());
+    assert!(label(&runner, "Claude Code").is_some());
+    assert!(label(&runner, "OpenCode").is_some());
+    assert!(label(&runner, "Git worktree").is_some());
+    let standalone_rows = runner.find_many(|node, element| {
+        Label::try_downcast(element)
+            .filter(|label| label.text == "Scout")
+            .map(|_| node.layout().area.center().to_f64())
+    });
+    assert!(label(&runner, "Bots").is_some());
+    assert_eq!(standalone_rows.len(), 2);
+    let standalone = standalone_rows
+        .into_iter()
+        .max_by(|first, second| first.y.total_cmp(&second.y))
+        .unwrap();
+    runner.click_at(standalone);
+    wait(&mut runner, |runner| {
+        label(runner, "Take control").is_some()
+    });
+    assert!(owners[2].is_active());
+    click(&mut runner, "Back");
+    click(&mut runner, "Builder");
+    wait(&mut runner, |runner| {
+        label(runner, "Take control").is_some()
+    });
+    let builder = terminal(&runner).unwrap().1;
+    assert!(owners[0].is_active());
+    assert!(label(&runner, "Split").is_none());
+    click(&mut runner, "Back");
+    click(&mut runner, "Reviewer");
+    wait(&mut runner, |runner| {
+        label(runner, "Take control").is_some()
+    });
+    assert_ne!(terminal(&runner).unwrap().1, builder);
+    assert!(owners[1].is_active());
+    click(&mut runner, "Take control");
+    wait(&mut runner, |runner| {
+        !owners[1].is_active() && label(runner, "Take control").is_none()
+    });
+    assert!(owners[0].is_active());
+    runtime.block_on(async {
+        let sessions = server.sessions.lock().await;
+        assert_eq!(sessions.len(), 4);
+        assert!(sessions.contains_key(&shell_id));
+        assert!(bots.iter().all(|id| sessions.contains_key(id)));
+    });
+
+    runtime.block_on(async {
+        connection
+            .control()
+            .await
+            .send_workspace_command(WorkspaceCommand::ClosePanel {
+                tab_id,
+                session_id: bots[1].clone(),
+            })
+            .await
+            .unwrap();
+    });
+    wait(&mut runner, |runner| {
+        label(runner, "Bot panel is no longer open").is_some() && terminal(runner).is_none()
+    });
     drop(runner);
     runtime.block_on(server.shutdown());
 }

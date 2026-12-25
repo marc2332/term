@@ -100,6 +100,27 @@ impl AppState {
         self.tabs.iter().find(|tab| tab.id == id)
     }
 
+    fn tab_containing_panel(&self, original: TabId, panel: AccessibilityId) -> Option<&Tab> {
+        self.tab(original)
+            .filter(|tab| tab.panels.contains(panel))
+            .or_else(|| self.tabs.iter().find(|tab| tab.panels.contains(panel)))
+    }
+
+    fn tab_mut_containing_panel(
+        &mut self,
+        original: TabId,
+        panel: AccessibilityId,
+    ) -> Option<&mut Tab> {
+        let tab = self.tab_containing_panel(original, panel)?.id;
+        self.tab_mut(tab)
+    }
+
+    pub fn agent_panel(&self, panel_id: TabId) -> Option<(&Tab, AccessibilityId)> {
+        self.tabs
+            .iter()
+            .find_map(|tab| tab.panels.agent_panel(panel_id).map(|panel| (tab, panel)))
+    }
+
     pub fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|tab| tab.id == id)
     }
@@ -554,17 +575,38 @@ impl AppState {
         let Some(tab) = self.active_tab() else {
             return Ok(None);
         };
-        let current_handle = tab
+        self.split_at(tab.id, tab.active_panel, self.active_cwd(), axis)
+            .map(Some)
+    }
+
+    fn split_at(
+        &mut self,
+        split_tab: TabId,
+        source: AccessibilityId,
+        cwd: Option<PathBuf>,
+        axis: Axis,
+    ) -> Result<(AccessibilityId, TerminalHandle), TerminalError> {
+        let tab = self.tab(split_tab).ok_or(TerminalError::Closed)?;
+        if tab.worktree.is_none() && tab.panels.agent().is_some() {
+            return Err(TerminalError::StartError(
+                "Use Run to open another standalone bot".into(),
+            ));
+        }
+        let current = tab
             .panels
-            .handle(tab.active_panel)
+            .leaf(source)
             .cloned()
             .ok_or(TerminalError::Closed)?;
+        let current_handle = current.leaf_handle().ok_or(TerminalError::Closed)?;
         let backend = self.backend.clone().ok_or_else(|| {
             TerminalError::StartError("Connect to a server to split a terminal".into())
         })?;
         let target = backend.session_id(current_handle.id());
-        let split_tab = tab.id;
-        let cwd = self.active_cwd();
+        if target.is_none() && tab.registration == TabRegistration::Registered {
+            return Err(TerminalError::StartError(
+                "Source terminal is not ready".into(),
+            ));
+        }
         let (new_id, new_leaf) = PanelNode::new_leaf(cwd, backend.clone())?;
         let new_handle = new_leaf
             .handle(new_id)
@@ -581,19 +623,15 @@ impl AppState {
                 },
             );
         }
-        let tab = self.active_tab_mut().ok_or(TerminalError::Closed)?;
-        let current = Box::new(PanelNode::Leaf(
-            tab.active_panel,
-            current_handle,
-            tab.panels.panel_task(tab.active_panel),
-        ));
+        let tab = self.tab_mut(split_tab).ok_or(TerminalError::Closed)?;
+        let current = Box::new(current);
         let split = match axis {
             Axis::Horizontal => PanelNode::Horizontal(current, Box::new(new_leaf)),
             Axis::Vertical => PanelNode::Vertical(current, Box::new(new_leaf)),
         };
-        tab.panels.replace_leaf(tab.active_panel, split);
+        tab.panels.replace_leaf(source, split);
         tab.active_panel = new_id;
-        Ok(Some((new_id, new_handle)))
+        Ok((new_id, new_handle))
     }
 
     pub fn navigate(&mut self, dir: NavDirection) {
@@ -651,7 +689,7 @@ impl AppState {
                     event = events.recv().fuse() => {
                         if event.title.is_some() || event.progress.is_some() {
                             let mut state = station.write_channel(AppChannel::Tabs);
-                            if let Some(tab) = state.tab_mut(tab_id) {
+                            if let Some(tab) = state.tab_mut_containing_panel(tab_id, panel_id) {
                                 if let Some(title) = event.title
                                     && !title.is_empty()
                                     && tab.active_panel == panel_id
@@ -677,14 +715,14 @@ impl AppState {
                     }.fuse() => {
                         if let Some(backend) = &backend {
                             if let Some(instant) = backend.activity.borrow().get(&terminal_id).copied() {
-                                let changed = station
-                                    .peek()
-                                    .tab(tab_id)
-                                    .is_some_and(|tab| instant > tab.last_output);
-
-                                if changed {
+                                let changed = {
+                                    let state = station.peek();
+                                    state.tab_containing_panel(tab_id, panel_id)
+                                        .filter(|tab| instant > tab.last_output).map(|tab| tab.id)
+                                };
+                                if let Some(current_tab) = changed {
                                     let mut state = station.write_channel(AppChannel::Tabs);
-                                    if let Some(tab) = state.tab_mut(tab_id) {
+                                    if let Some(tab) = state.tab_mut(current_tab) {
                                         tab.last_output = instant;
                                     }
                                 }
@@ -704,7 +742,7 @@ impl AppState {
                     _ = handle.closed().fuse() => {
                         let mut state = station.write_channel(AppChannel::Tabs);
                         state.exited_panels.insert(panel_id);
-                        if let Some(tab) = state.tab_mut(tab_id) {
+                        if let Some(tab) = state.tab_mut_containing_panel(tab_id, panel_id) {
                             tab.panel_progress.remove(&panel_id);
                         }
                         break;
@@ -772,6 +810,22 @@ impl AppState {
         }
     }
 
+    pub fn split_worktree_shell(
+        mut station: AppStation,
+        tab_id: TabId,
+        source: AccessibilityId,
+        axis: Axis,
+    ) -> Result<AccessibilityId, TerminalError> {
+        let mut state = station.write_channel(AppChannel::Tabs);
+        let cwd = state
+            .tab(tab_id)
+            .and_then(|tab| tab.worktree.clone())
+            .ok_or(TerminalError::Closed)?;
+        let (panel_id, handle) = state.split_at(tab_id, source, Some(cwd), axis)?;
+        Self::wire_panel(station, &mut state, tab_id, panel_id, handle);
+        Ok(panel_id)
+    }
+
     /// New plain tab in `project`, or a loose one when `None`.
     pub fn create_plain_tab(station: AppStation, project: Option<ProjectId>) {
         let cwd = {
@@ -804,16 +858,29 @@ impl AppState {
         existing: &HashMap<String, PanelNode>,
     ) -> Result<PanelNode, TerminalError> {
         match layout {
-            WorkspacePanel::Leaf { cwd, session_id } => {
-                if let Some(leaf) = existing.get(session_id) {
-                    return Ok(leaf.clone());
+            WorkspacePanel::Leaf {
+                cwd,
+                session_id,
+                agent,
+            } => {
+                if let Some(PanelNode::Leaf(id, handle, task, _)) = existing.get(session_id) {
+                    return Ok(PanelNode::Leaf(
+                        *id,
+                        handle.clone(),
+                        task.clone(),
+                        agent.clone(),
+                    ));
                 }
-                let handle =
-                    connect_terminal(backend.clone(), cwd.clone(), Some(session_id.clone()))?;
+                let handle = connect_terminal(
+                    backend.clone(),
+                    cwd.clone(),
+                    Some(session_id.clone()),
+                    agent.as_ref(),
+                )?;
                 let panel_id = AccessibilityId::new_unique();
                 let task =
                     Self::watch_panel(station, tab_id, panel_id, handle.clone(), Some(backend));
-                Ok(PanelNode::Leaf(panel_id, handle, Some(task)))
+                Ok(PanelNode::Leaf(panel_id, handle, Some(task), agent.clone()))
             }
             WorkspacePanel::Horizontal(first, second) => Ok(PanelNode::Horizontal(
                 Box::new(Self::shared_panels(
@@ -861,11 +928,17 @@ impl AppState {
                 }
             }
         }
-        let (tabs, previous_active) = {
+        let (mut tabs, previous_active) = {
             let state = radio.read();
             let previous_active = state.active_tab().map(|tab| (tab.id, tab.active_panel));
             let mut existing = HashMap::new();
+            let mut existing_progress = HashMap::new();
             for tab in &state.tabs {
+                existing_progress.extend(
+                    tab.panel_progress
+                        .iter()
+                        .map(|(panel, report)| (*panel, *report)),
+                );
                 tab.panels.visit_leaves(&mut |leaf, _, handle| {
                     if let Some(session_id) = backend.session_id(handle.id()) {
                         existing.insert(session_id, leaf.clone());
@@ -910,10 +983,12 @@ impl AppState {
                     .filter(|id| panels.contains(*id))
                     .or_else(|| panels.leaves().first().copied())
                     .ok_or("Shared tab has no panels")?;
-                let mut panel_progress = previous
-                    .map(|tab| tab.panel_progress.clone())
-                    .unwrap_or_default();
-                panel_progress.retain(|panel, _| panels.contains(*panel));
+                let mut panel_progress = HashMap::new();
+                panels.visit_leaves(&mut |_, panel, _| {
+                    if let Some(report) = existing_progress.get(&panel) {
+                        panel_progress.insert(panel, *report);
+                    }
+                });
                 let mut tab = Tab {
                     id: tab_id,
                     registration: TabRegistration::Registered,
@@ -969,7 +1044,17 @@ impl AppState {
             };
             let terminals_changed = terminals(&state.tabs) != terminals(&tabs);
             state.active_tab = previous_active
-                .and_then(|(id, _)| tabs.iter().position(|tab| tab.id == id))
+                .and_then(|(id, active_panel)| {
+                    if let Some(index) = tabs
+                        .iter()
+                        .position(|tab| tab.panels.contains(active_panel))
+                    {
+                        tabs[index].activate_panel(active_panel);
+                        Some(index)
+                    } else {
+                        tabs.iter().position(|tab| tab.id == id)
+                    }
+                })
                 .unwrap_or_else(|| state.active_tab.min(tabs.len().saturating_sub(1)));
             state.tabs = tabs;
             state.workspace_open = true;

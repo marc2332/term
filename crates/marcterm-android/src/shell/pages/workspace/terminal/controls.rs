@@ -2,39 +2,29 @@ use freya::icons::lucide;
 use freya::material_design::RippleExt;
 use freya::prelude::*;
 use freya::radio::*;
+use freya::terminal::TerminalHandle;
 
 use marcterm_ui::TerminalStatus;
 use marcterm_ui::state::AppChannel;
 use marcterm_ui::workspace::RemotePhase;
 
-#[derive(Clone, Copy, PartialEq)]
-pub struct TerminalControls;
+#[derive(Clone, PartialEq)]
+pub(super) struct TerminalControls {
+    pub handle: TerminalHandle,
+}
 
 impl Component for TerminalControls {
     fn render(&self) -> impl IntoElement {
         let radio = use_radio(AppChannel::Tabs);
-        let (handle, phase, backend, preserved) = {
-            let state = radio.read();
-            let handle = state
-                .active_tab()
-                .and_then(|tab| tab.panels.handle(tab.active_panel))
-                .cloned();
-            let phase = handle.as_ref().and_then(|handle| {
-                state
-                    .backend
-                    .as_ref()
-                    .and_then(|backend| backend.phases.read().get(&handle.id()).cloned())
-            });
-            let backend = state.backend.clone();
-            let preserved = handle.as_ref().is_some_and(|handle| {
-                backend
-                    .as_ref()
-                    .is_some_and(|backend| backend.preserved.read().contains(&handle.id()))
-            });
-            (handle, phase, backend, preserved)
-        };
-        let ready =
-            handle.is_some() && (backend.is_none() || phase.as_ref() == Some(&RemotePhase::Ready));
+        let id = self.handle.id();
+        let backend = radio.read().backend.clone();
+        let phase = backend
+            .as_ref()
+            .and_then(|backend| backend.phases.read().get(&id).cloned());
+        let preserved = backend
+            .as_ref()
+            .is_some_and(|backend| backend.preserved.read().contains(&id));
+        let ready = backend.is_none() || phase.as_ref() == Some(&RemotePhase::Ready);
         rect()
             .width(Size::fill())
             .height(Size::auto())
@@ -44,14 +34,13 @@ impl Component for TerminalControls {
             .maybe_child(
                 backend
                     .as_ref()
-                    .zip(handle.as_ref())
                     .zip(phase.as_ref())
                     .filter(|(_, phase)| {
                         **phase != RemotePhase::Connecting && phase.notice().is_some()
                     })
-                    .map(|((backend, handle), phase)| TerminalStatus {
+                    .map(|(backend, phase)| TerminalStatus {
                         backend: backend.clone(),
-                        terminal_id: handle.id(),
+                        terminal_id: id,
                         phase: phase.clone(),
                     }),
             )
@@ -62,17 +51,15 @@ impl Component for TerminalControls {
                     .horizontal()
                     .content(Content::flex())
                     .spacing(2.)
-                    .maybe_child(backend.zip(handle.as_ref().map(|handle| handle.id())).map(
-                        |(backend, id)| {
-                            let on_press = move |_| backend.toggle_preserve(id);
+                    .maybe_child(backend.map(|backend| {
+                        let on_press = move |_| backend.toggle_preserve(id);
 
-                            Self::button()
-                                .width(Size::flex(1.7))
-                                .on_press(on_press)
-                                .ripple()
-                                .child(if preserved { "Preserve" } else { "Fit" })
-                        },
-                    ))
+                        Self::button()
+                            .width(Size::flex(1.7))
+                            .on_press(on_press)
+                            .ripple()
+                            .child(if preserved { "Preserve" } else { "Fit" })
+                    }))
                     .children(
                         [
                             ("Esc", b"\x1b".as_slice(), None),
@@ -85,9 +72,9 @@ impl Component for TerminalControls {
                         ]
                         .into_iter()
                         .map(|(title, bytes, icon)| {
-                            let handle = handle.clone();
+                            let handle = self.handle.clone();
                             let on_press = move |_| {
-                                if ready && let Some(handle) = &handle {
+                                if ready {
                                     let _ = handle.write(bytes);
                                 }
                             };

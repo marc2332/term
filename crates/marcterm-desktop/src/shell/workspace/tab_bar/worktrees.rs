@@ -1,5 +1,4 @@
 use freya::icons::lucide;
-use freya::material_design::RippleExt;
 use freya::prelude::*;
 use freya::radio::*;
 use freya::router::RouterContext;
@@ -8,33 +7,12 @@ use marcterm_projects::Worktree;
 use marcterm_ui::WorkspaceRow;
 
 use crate::shell::routes::Route;
+use crate::shell::workspace::tab_bar::heading::{
+    SECTION_HEIGHT, header_action, section_button, section_heading,
+};
 use crate::shell::workspace::tab_bar::menus::{project_menu, show_sidebar_menu, worktree_menu};
+use crate::shell::workspace::tab_bar::worktree_item::WorktreeItem;
 use marcterm_ui::state::{AppAction, AppChannel, AppState, ProjectId, TabId};
-
-fn header_action(
-    icon: SvgViewer,
-    tooltip: &'static str,
-    on_press: impl FnMut(Event<PressEventData>) + 'static,
-) -> impl IntoElement {
-    TooltipContainer::new(Tooltip::new_text(tooltip))
-        .position(AttachedPosition::Top)
-        .child(
-            Button::new()
-                .flat()
-                .width(Size::px(20.))
-                .height(Size::px(20.))
-                .compact()
-                .rounded_full()
-                .on_press(on_press)
-                .ripple()
-                .child(
-                    icon.width(Size::px(14.))
-                        .height(Size::px(14.))
-                        .stroke((150, 150, 150))
-                        .a11y_alt(tooltip),
-                ),
-        )
-}
 
 #[derive(PartialEq, Clone)]
 pub(crate) struct ProjectHeader {
@@ -56,78 +34,49 @@ impl Component for ProjectHeader {
         let theme = use_theme();
         let hovering = *hovered.read();
 
-        let chevron = if self.collapsed {
-            lucide::chevron_right()
-        } else {
-            lucide::chevron_down()
-        };
-
-        let content = if self.compact {
-            rect().expanded().center().child(
-                SvgViewer::new(chevron)
+        let content = section_heading(
+            self.name.clone(),
+            self.collapsed,
+            self.compact,
+            Some(
+                SvgViewer::new(lucide::folder_git_2())
                     .width(Size::px(14.))
                     .height(Size::px(14.))
                     .stroke((150, 150, 150)),
-            )
-        } else {
-            rect()
-                .width(Size::fill())
-                .horizontal()
-                .content(Content::flex())
-                .cross_align(Alignment::Center)
-                .spacing(6.)
-                .child(
-                    SvgViewer::new(chevron)
-                        .width(Size::px(14.))
-                        .height(Size::px(14.))
-                        .stroke((150, 150, 150)),
-                )
-                .child(
-                    SvgViewer::new(lucide::folder_git_2())
-                        .width(Size::px(14.))
-                        .height(Size::px(14.))
-                        .stroke((150, 150, 150)),
-                )
-                .child(
-                    label()
-                        .text(self.name.clone())
-                        .width(Size::flex(1.))
-                        .max_lines(1)
-                        .text_overflow(TextOverflow::Ellipsis),
-                )
-                .maybe(hovering, |el| {
-                    el.child({
-                        let (icon, tooltip) = if filtering {
-                            (lucide::search_x(), "Stop filtering worktrees")
-                        } else {
-                            (lucide::search(), "Filter worktrees")
-                        };
-                        header_action(SvgViewer::new(icon), tooltip, move |e| {
-                            e.stop_propagation();
-                            AppAction::ToggleWorktreeFiltering { project: id }.dispatch(radio);
-                        })
-                    })
-                    .child(header_action(
-                        SvgViewer::new(lucide::circle_plus()),
-                        "New tab",
-                        move |e| {
-                            e.stop_propagation();
-                            radio.async_apply(AppAction::OpenPlainTab { project: Some(id) });
-                        },
-                    ))
-                    .maybe(!filtering, |element| {
-                        let (icon, tooltip) = if only_active {
-                            (lucide::list(), "Show all worktrees")
-                        } else {
-                            (lucide::activity(), "Show only active worktrees")
-                        };
-                        element.child(header_action(SvgViewer::new(icon), tooltip, move |e| {
-                            e.stop_propagation();
-                            radio.write().toggle_only_active_worktrees(id);
-                        }))
-                    })
+            ),
+        )
+        .maybe(hovering && !self.compact, |el| {
+            el.child({
+                let (icon, tooltip) = if filtering {
+                    (lucide::search_x(), "Stop filtering worktrees")
+                } else {
+                    (lucide::search(), "Filter worktrees")
+                };
+                header_action(SvgViewer::new(icon), tooltip, move |e| {
+                    e.stop_propagation();
+                    AppAction::ToggleWorktreeFiltering { project: id }.dispatch(radio);
                 })
-        };
+            })
+            .child(header_action(
+                SvgViewer::new(lucide::circle_plus()),
+                "New tab",
+                move |e| {
+                    e.stop_propagation();
+                    radio.async_apply(AppAction::OpenPlainTab { project: Some(id) });
+                },
+            ))
+            .maybe(!filtering, |element| {
+                let (icon, tooltip) = if only_active {
+                    (lucide::list(), "Show all worktrees")
+                } else {
+                    (lucide::activity(), "Show only active worktrees")
+                };
+                element.child(header_action(SvgViewer::new(icon), tooltip, move |e| {
+                    e.stop_propagation();
+                    radio.write().toggle_only_active_worktrees(id);
+                }))
+            })
+        });
 
         let open_menu = move |from_down| {
             let separator_color = theme.peek().color(ColorRole::Border);
@@ -156,17 +105,14 @@ impl Component for ProjectHeader {
             .on_pointer_over(on_pointer_over)
             .on_pointer_out(on_pointer_out)
             .child(
-                LongPress::new(on_long_press).height(Size::px(28.)).child(
-                    Button::new()
-                        .flat()
-                        .width(Size::fill())
-                        .height(Size::px(28.))
-                        .compact()
-                        .on_pointer_down(on_pointer_down)
-                        .on_press(on_press)
-                        .color((200, 200, 200))
-                        .child(content),
-                ),
+                LongPress::new(on_long_press)
+                    .height(Size::px(SECTION_HEIGHT))
+                    .child(
+                        section_button()
+                            .on_pointer_down(on_pointer_down)
+                            .on_press(on_press)
+                            .child(content),
+                    ),
             )
     }
 
@@ -190,25 +136,16 @@ pub(crate) struct WorktreeRow {
     pub(crate) worktree: Worktree,
     pub(crate) tab: Option<OpenTab>,
     pub(crate) content: WorkspaceRow,
+    pub(crate) height: f32,
     pub(crate) compact: bool,
     /// Member of a worktree group, indented under its header.
     pub(crate) in_group: bool,
 }
 
 impl WorktreeRow {
-    pub(super) fn sidebar_content(content: WorkspaceRow) -> Rect {
-        rect()
-            .width(Size::fill())
-            .padding((0., 0., 0., 6.))
-            .child(content)
-    }
-
-    pub(crate) fn desktop_height(&self) -> f32 {
-        if !self.compact && self.worktree.diff.is_some_and(|diff| !diff.is_clean()) {
-            44.
-        } else {
-            28.
-        }
+    pub(crate) fn desktop_height(scale: f32, show_diff: bool) -> f32 {
+        let height = if show_diff { 44. } else { 28. };
+        height * scale.max(1.)
     }
 }
 
@@ -225,11 +162,6 @@ impl Component for WorktreeRow {
         let is_open = tab.is_some();
         let is_active = tab.is_some_and(|t| t.active);
 
-        let background: Color = if is_active {
-            theme.read().color(ColorRole::Active)
-        } else {
-            Color::TRANSPARENT
-        };
         let text_color: Color = if is_active {
             Color::WHITE
         } else if is_open {
@@ -287,7 +219,7 @@ impl Component for WorktreeRow {
                     .into_element(),
             })
         } else {
-            Self::sidebar_content(self.content.clone())
+            WorktreeItem::content(self.content.clone())
         };
 
         let indent = if self.in_group && !self.compact {
@@ -296,36 +228,16 @@ impl Component for WorktreeRow {
             0.
         };
 
-        let touch_menu = open_menu.clone();
-        let on_pointer_down = move |event: Event<PointerEventData>| {
-            if let PointerEventData::Mouse(mouse) = event.data()
-                && mouse.button == Some(MouseButton::Right)
-            {
-                open_menu.call(true);
-            }
-        };
-
-        let on_long_press = move |_| touch_menu.call(false);
-
-        rect()
-            .width(Size::fill())
-            .padding((0., 0., 0., indent))
-            .child(
-                LongPress::new(on_long_press).child(
-                    Button::new()
-                        .width(Size::fill())
-                        .flat()
-                        .height(Size::px(self.desktop_height()))
-                        .compact()
-                        .background(background)
-                        .color(text_color)
-                        .on_pointer_down(on_pointer_down)
-                        .on_press(on_press)
-                        .ripple()
-                        .color((230, 230, 230))
-                        .child(content.maybe(!is_open, |el| el.opacity(0.8))),
-                ),
-            )
+        WorktreeItem {
+            content: content
+                .maybe(!is_open, |element| element.opacity(0.8))
+                .into_element(),
+            height: self.height,
+            indent,
+            active: is_active,
+            on_press: on_press.into(),
+            open_menu,
+        }
     }
 
     fn render_key(&self) -> DiffKey {

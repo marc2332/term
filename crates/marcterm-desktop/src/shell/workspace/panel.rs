@@ -3,11 +3,12 @@ use freya::radio::*;
 use freya::{prelude::*, terminal::*};
 
 use crate::shell::chrome::menu::{menu_item, menu_separator};
+use crate::shell::workspace::panel_chooser::SplitChooser;
 use crate::shell::workspace::shortcuts::{self, Shortcut};
 use crate::shell::workspace::tab_bar::drag_preview;
 use crate::shell::workspace::tab_content::ExpandedPanel;
 use crate::shell::workspace::{CtrlHeld, WorkspaceViewport};
-use marcterm_ui::state::{AppAction, AppChannel, AppRadio, Axis, PanelNode, TabId};
+use marcterm_ui::state::{AppAction, AppChannel, Axis, PanelNode, TabId};
 use marcterm_ui::workspace::RemotePhase;
 use marcterm_ui::{TerminalStatus, TerminalSurface};
 
@@ -45,6 +46,7 @@ impl ComponentOwned for Panel {
         } = self;
 
         let mut radio = use_radio(AppChannel::Tabs);
+        let station = use_radio_station();
         let expansion = use_hook(ExpandedPanel::get);
         let mut drop_hover = use_state(|| false);
         let drags = use_drag::<PanelDrag>();
@@ -52,21 +54,37 @@ impl ComponentOwned for Panel {
         let ctrl_held = use_hook(CtrlHeld::get);
         let settings_open = use_hook(WorkspaceViewport::get).settings_open;
         let theme = use_theme();
+        let chooser = use_hook(SplitChooser::get);
         TerminalSurface::use_track_focus(handle.clone(), panel_id);
-        TerminalSurface::use_restore_focus(radio, tab_id, panel_id, move || !*settings_open.read());
+        TerminalSurface::use_restore_focus(radio, tab_id, panel_id, move || {
+            !*settings_open.read()
+                && !chooser
+                    .0
+                    .read()
+                    .as_ref()
+                    .is_some_and(|request| request.tab == tab_id)
+        });
 
         let is_expanded =
             expansion.is_some_and(|panel| *panel.0.read() == Some((tab_id, panel_id)));
-        let (is_active, has_multiple_panels, shell_exited) = {
+        let backend = radio.read().backend.clone();
+        let fallback = backend
+            .as_ref()
+            .is_some_and(|backend| backend.agent_shell_fallbacks.read().contains(&handle.id()));
+        let (is_active, has_multiple_panels, shell_exited, standalone, in_worktree, agent_name) = {
             let state = radio.read();
             let tab = state.tab(tab_id);
             (
                 tab.is_some_and(|tab| tab.active_panel == panel_id),
                 tab.is_some_and(|tab| !matches!(tab.panels, PanelNode::Leaf(..))),
                 state.exited_panels.contains(&panel_id),
+                tab.is_some_and(|tab| tab.worktree.is_none() && tab.panels.agent().is_some()),
+                tab.is_some_and(|tab| tab.worktree.is_some()),
+                tab.filter(|_| fallback)
+                    .and_then(|tab| tab.panels.leaf(panel_id)?.agent())
+                    .map(|agent| agent.profile.name.clone()),
             )
         };
-        let backend = radio.read().backend.clone();
         let remote_phase = backend
             .as_ref()
             .and_then(|backend| backend.phases.read().get(&handle.id()).cloned());
@@ -95,16 +113,20 @@ impl ComponentOwned for Panel {
             (move |from_down: bool| {
                 let separator = || menu_separator(separator_color);
                 let on_close = move || {
-                    radio.async_apply(AppAction::ClosePanel {
-                        tab_id,
-                        panel: panel_id,
+                    radio.async_apply(if standalone {
+                        AppAction::CloseTab { tab_id }
+                    } else {
+                        AppAction::ClosePanel {
+                            tab_id,
+                            panel: panel_id,
+                        }
                     })
                 };
 
                 let on_split_horizontally =
-                    move || Panel::split(expansion, radio, Axis::Horizontal);
-
-                let on_split_vertically = move || Panel::split(expansion, radio, Axis::Vertical);
+                    move || chooser.split(radio, station, tab_id, panel_id, Axis::Horizontal);
+                let on_split_vertically =
+                    move || chooser.split(radio, station, tab_id, panel_id, Axis::Vertical);
 
                 let menu = Menu::new()
                     .map(expansion, |el, ExpandedPanel(mut expanded_panel)| {
@@ -131,17 +153,27 @@ impl ComponentOwned for Panel {
                             on_activate,
                         ))
                     })
-                    .child(separator())
-                    .child(menu_item(
-                        SvgViewer::new(lucide::square_split_vertical()),
-                        "Split vertically",
-                        on_split_vertically,
-                    ))
-                    .child(menu_item(
-                        SvgViewer::new(lucide::square_split_horizontal()),
-                        "Split horizontally",
-                        on_split_horizontally,
-                    ))
+                    .maybe(!standalone, |menu| {
+                        menu.child(separator())
+                            .child(menu_item(
+                                SvgViewer::new(lucide::square_split_vertical()),
+                                if in_worktree {
+                                    "Split Down"
+                                } else {
+                                    "Split vertically"
+                                },
+                                on_split_vertically,
+                            ))
+                            .child(menu_item(
+                                SvgViewer::new(lucide::square_split_horizontal()),
+                                if in_worktree {
+                                    "Split Right"
+                                } else {
+                                    "Split horizontally"
+                                },
+                                on_split_horizontally,
+                            ))
+                    })
                     .map(backend.clone(), |el, backend| {
                         let el = el.child(separator());
                         if can_take_control {
@@ -310,6 +342,12 @@ impl ComponentOwned for Panel {
                             })
                     }),
             )
+            .maybe_child(agent_name.map(|name| {
+                label()
+                    .caption()
+                    .text(format!("Shell fallback · {name}"))
+                    .color((220, 180, 110))
+            }))
             .child(TerminalSurface {
                 panel_id,
                 tab_id,
@@ -350,15 +388,5 @@ impl ComponentOwned for Panel {
 
     fn render_key(&self) -> DiffKey {
         DiffKey::from(&self.panel_id.0)
-    }
-}
-
-impl Panel {
-    fn split(expansion: Option<ExpandedPanel>, radio: AppRadio, axis: Axis) {
-        if let Some(expansion) = expansion {
-            expansion.split(radio, axis);
-        } else {
-            AppAction::SplitPanel(axis).dispatch(radio);
-        }
     }
 }

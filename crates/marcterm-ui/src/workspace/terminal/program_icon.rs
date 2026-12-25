@@ -45,6 +45,18 @@ impl ProgramIcon {
         Self::from_title(&handle.term().title)
     }
 
+    pub fn svg(self) -> SvgViewer {
+        match self {
+            Self::Generic => SvgViewer::new(lucide::terminal()).stroke((170, 170, 182)),
+            Self::Claude => SvgViewer::new(include_bytes!("../../../assets/programs/claude.svg"))
+                .fill((217, 119, 87)),
+            Self::Pi => SvgViewer::new(include_bytes!("../../../assets/programs/pi.svg")),
+            Self::OpenCode => {
+                SvgViewer::new(include_bytes!("../../../assets/programs/opencode.svg"))
+            }
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Generic => "Program",
@@ -61,19 +73,6 @@ impl Component for ProgramIcon {
             .width(Size::px(16.))
             .height(Size::px(16.))
             .a11y_alt(self.name())
-            .child(
-                match self {
-                    Self::Generic => SvgViewer::new(lucide::terminal()).stroke((170, 170, 182)),
-                    Self::Claude => {
-                        SvgViewer::new(include_bytes!("../../../assets/programs/claude.svg"))
-                            .fill((217, 119, 87))
-                    }
-                    Self::Pi => SvgViewer::new(include_bytes!("../../../assets/programs/pi.svg")),
-                    Self::OpenCode => {
-                        SvgViewer::new(include_bytes!("../../../assets/programs/opencode.svg"))
-                    }
-                }
-                .expanded(),
-            )
+            .child(self.svg().expanded())
     }
 }

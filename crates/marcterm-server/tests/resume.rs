@@ -226,7 +226,105 @@ async fn typed_gitui_is_captured_cleared_at_shell_and_restored_after_restart() {
 }
 
 #[tokio::test]
-async fn signed_osc_report_restores_the_trusted_command() {
+async fn bot_panel_resumes_after_restart_and_can_still_report_its_checkout() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixStream;
+
+    if Session::resume_user().is_none() {
+        return;
+    }
+    let data = tempfile::tempdir().unwrap();
+    let executable = data.path().join("bot-program");
+    std::fs::copy("/bin/cat", &executable).unwrap();
+    let restore = "printf '%s' \"$MARCTERM_CHECKOUT_SOCKET\" > recovered-socket && exec \"$1\"";
+    let config = format!(
+        "[detect.bot]\nmatch = [{executable:?}]\nrun = [\"/bin/sh\", \"-c\", {restore:?}, \"restore\", {executable:?}]\n"
+    );
+    let config: ResumeConfig = toml::from_str(&config).unwrap();
+    let fixture = ResumeFixture::start(data.path(), config.clone()).await;
+    let (status, profile) = fixture
+        .request(
+            "POST",
+            "/api/agent-profiles",
+            &fixture.token,
+            json!({
+                "name": "Reviewer", "icon": "shield", "executable": executable, "args": []
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let panel_id = TabId::new();
+    let (status, layout) = fixture
+        .request(
+            "POST",
+            "/api/sessions/agents",
+            &fixture.token,
+            json!({
+                "target": {"type": "standalone"}, "panel_id": panel_id, "profile_id": profile["id"]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let original = &layout["snapshot"]["loose_tabs"][0]["layout"]["Leaf"];
+    let record_path = data
+        .path()
+        .join("session-workspaces")
+        .join(&fixture.workspace_id)
+        .join("resume")
+        .join(panel_id.to_string());
+    read_resume_record(&record_path, Value::is_object).await;
+    fixture.state.shutdown().await;
+    drop(fixture);
+
+    let recovered = ResumeFixture::start(data.path(), config).await;
+    let (_, layout) = recovered
+        .request(
+            "GET",
+            "/api/workspace/layout",
+            &recovered.token,
+            Value::Null,
+        )
+        .await;
+    let current = &layout["snapshot"]["loose_tabs"][0]["layout"]["Leaf"];
+    assert_eq!(current["agent"], original["agent"]);
+    assert_eq!(current["cwd"], original["cwd"]);
+    assert_ne!(current["session_id"], original["session_id"]);
+    let sessions = recovered.state.sessions.lock().await;
+    assert_eq!(sessions.len(), 1);
+    let terminal = sessions
+        .get(current["session_id"].as_str().unwrap())
+        .unwrap()
+        .clone();
+    drop(sessions);
+    assert!(!terminal.info().unwrap().root_is_shell);
+
+    let recovered_socket = terminal.info().unwrap().cwd.join("recovered-socket");
+    let socket = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(path) = tokio::fs::read_to_string(&recovered_socket).await
+                && !path.is_empty()
+            {
+                break path;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut stream = UnixStream::connect(socket).await.unwrap();
+    stream
+        .write_all(&serde_json::to_vec(&json!({"worktree": data.path()})).unwrap())
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await.unwrap();
+    assert_eq!(reply, "The reported path is not a Git worktree");
+    recovered.state.shutdown().await;
+}
+
+#[tokio::test]
+async fn signed_osc_report_restores_only_the_trusted_command() {
     if Session::resume_user().is_none() {
         return;
     }
@@ -236,6 +334,7 @@ async fn signed_osc_report_restores_the_trusted_command() {
 command = ["reporter-not-on-path"]
 program_path = "/bin/cat"
 owner_executable = "/bin/sh"
+discard_reported_suffix = true
 "#;
     let fixture = ResumeFixture::start(data.path(), toml::from_str(config).unwrap()).await;
     let token_path = data.path().join("token");
@@ -285,7 +384,8 @@ owner_executable = "/bin/sh"
         .join(&fixture.workspace_id)
         .join("resume")
         .join(id);
-    let signed = osc7577::format_report(pid, now, command, None, token).unwrap();
+    let reported = [command[0], "--append-system-prompt", "Fixture prompt"];
+    let signed = osc7577::format_report(pid, now, reported, None, token).unwrap();
     let forged = osc7577::format_clear(pid, now, "not-the-pane-token").unwrap();
     std::fs::write(
         &report_path,

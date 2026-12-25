@@ -124,7 +124,7 @@ impl Component for SessionHome {
                                         )
                                         .child(welcome_button(
                                             SvgViewer::new(lucide::plus()),
-                                            "New session",
+                                            "New workspace",
                                             true,
                                             enabled,
                                             on_new,

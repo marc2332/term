@@ -40,7 +40,7 @@ impl Component for DesktopShell {
     fn render(&self) -> impl IntoElement {
         use_init_theme(AppTheme::dark);
         ClientRuntime {
-            only_active_worktrees_by_default: false,
+            only_active_worktrees_by_default: true,
             profile_path: self.profile_path.clone(),
             child: Router::<Route>::new(RouterConfig::default).into_element(),
         }

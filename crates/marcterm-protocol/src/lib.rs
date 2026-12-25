@@ -1,9 +1,14 @@
 //! Terminal wire messages and codecs without transport-specific dependencies.
 
+mod agents;
 mod codec;
 mod control;
 mod tab_id;
 mod workspace;
+pub use agents::{
+    AgentActivity, AgentCatalog, AgentIcon, AgentPanel, AgentProfileDefinition, AgentProfileDraft,
+    AgentProfileSummary, AgentTarget, LaunchAgentRequest, UpdateAgentProfile,
+};
 pub use tab_id::TabId;
 pub use workspace::{
     WorkspaceCommand, WorkspaceLayout, WorkspacePanel, WorkspaceProject, WorkspaceSessionInfo,
@@ -20,7 +25,7 @@ pub use codec::{ConnectionEvent, DecodeError, EncodedFrame, ServerMessage};
 pub use event::{SharedTerminalEvent, TerminalEvent};
 use serde::{Deserialize, Serialize};
 
-pub const API_PROTOCOL_VERSION: u64 = 2;
+pub const API_PROTOCOL_VERSION: u64 = 4;
 pub const BINARY_PROTOCOL: &str = "marcterm.binary.v1";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -9,6 +9,7 @@ use rio_vt::event::ProgressReport;
 use crate::shell::chrome::menu::{menu_item, menu_separator};
 use crate::shell::chrome::rename::use_rename;
 use crate::shell::routes::Route;
+use crate::shell::workspace::tab_bar::TRAILING_INSET;
 use crate::shell::workspace::tab_bar::menus::{copy_path_item, show_sidebar_menu};
 use marcterm_ui::ProgramIcon;
 use marcterm_ui::state::{AppAction, AppChannel, AppRadio, TabId};
@@ -191,9 +192,14 @@ impl Component for TabButton {
             })
             .maybe(!self.collapsed, |el| {
                 el.child(
-                    WorkspaceRow::new(&self.title, self.program_icon)
-                        .title_editor(title_editor)
-                        .trailing(trailing),
+                    rect()
+                        .width(Size::fill())
+                        .padding((0., TRAILING_INSET, 0., 0.))
+                        .child(
+                            WorkspaceRow::new(&self.title, self.program_icon)
+                                .title_editor(title_editor)
+                                .trailing(trailing),
+                        ),
                 )
             });
 

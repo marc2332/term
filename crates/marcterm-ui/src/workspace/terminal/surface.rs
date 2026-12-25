@@ -317,7 +317,7 @@ fn shell_exited_overlay(mut radio: AppRadio, tab_id: TabId, panel_id: Accessibil
                 )
                 .child(
                     label()
-                        .text("The shell exited")
+                        .text("The terminal process exited")
                         .subtitle()
                         .color((235, 235, 235)),
                 )

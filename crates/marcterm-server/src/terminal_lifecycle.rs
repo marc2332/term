@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 
+#[cfg(unix)]
+use crate::agent_checkout::CheckoutSocket;
 use crate::api::{ApiError, MAX_TERMINALS};
 use crate::sessions::{CreateSession, Session};
 use crate::workspace::SharedLayout;
@@ -63,11 +65,13 @@ impl SessionState {
         previous: Option<String>,
     ) -> Result<Arc<Session>, ApiError> {
         self.ensure_running()?;
-        let (previous, panel_key, require_previous) = if let Some(previous) = previous {
+        let (previous, panel_key, require_previous, is_bot) = if let Some(previous) = previous {
             let layout = self.layout.lock().await;
             let current = layout.current_session(&previous);
             let key = layout.panel_key(&current);
-            let require_previous = layout.workspace()?.session_ids().contains(&current);
+            let workspace = layout.workspace()?;
+            let require_previous = workspace.session_ids().contains(&current);
+            let is_bot = workspace.agent_location(&current).is_some();
             drop(layout);
             if let Some(session) = self
                 .sessions
@@ -79,9 +83,9 @@ impl SessionState {
             {
                 return Ok(session);
             }
-            (Some(current), Some(key), require_previous)
+            (Some(current), Some(key), require_previous, is_bot)
         } else {
-            (None, None, false)
+            (None, None, false, false)
         };
         let replacing = {
             let sessions = self.sessions.lock().await;
@@ -110,8 +114,25 @@ impl SessionState {
             }
             None
         };
-        let session = tokio::task::spawn_blocking(move || {
+        #[cfg(unix)]
+        let checkout = if is_bot && resume.is_some() {
+            CheckoutSocket::open().await.ok()
+        } else {
+            None
+        };
+        #[cfg(unix)]
+        let mut resume_environment = checkout
+            .as_ref()
+            .map(CheckoutSocket::environment)
+            .unwrap_or_default();
+        #[cfg(not(unix))]
+        let mut resume_environment = {
+            let _ = is_bot;
+            Vec::new()
+        };
+        let (session, resumed_program) = tokio::task::spawn_blocking(move || {
             if let Some(resume) = resume {
+                resume_environment.push(("PATH".into(), resume.path));
                 let resumed = CreateSession {
                     cwd: Some(resume.cwd),
                     ..request.clone()
@@ -119,14 +140,15 @@ impl SessionState {
                 match Session::create_with_resume(
                     resumed,
                     Some(resume.argv),
-                    vec![("PATH".into(), resume.path)],
+                    resume_environment,
                     allow_reports,
                 ) {
-                    Ok(session) => return Ok(session),
+                    Ok(session) => return Ok((session, true)),
                     Err(_) => tracing::warn!("Could not resume terminal program, starting a shell"),
                 }
             }
             Session::create_with_resume(request, command, Vec::new(), allow_reports)
+                .map(|session| (session, false))
         })
         .await
         .map_err(ApiError::internal)?
@@ -158,12 +180,18 @@ impl SessionState {
             }
         };
         if let Some(previous) = previous {
+            #[cfg(unix)]
+            self.agents.checkouts.lock().await.remove(&previous);
             self.server.sessions.lock().await.remove(&previous);
             if let Some(old) = self.sessions.lock().await.remove(&previous) {
                 let _ = tokio::task::spawn_blocking(move || old.terminate()).await;
             }
         }
 
+        if resumed_program {
+            #[cfg(unix)]
+            self.attach_agent_checkout(&session.id, checkout).await;
+        }
         self.watch_resume(session.clone(), key);
         Ok(session)
     }
@@ -182,6 +210,8 @@ impl SessionState {
     }
 
     pub(crate) async fn close_terminal_locked(&self, id: &str) -> Result<(), ApiError> {
+        #[cfg(unix)]
+        self.agents.checkouts.lock().await.remove(id);
         let session = self.sessions.lock().await.get(id).cloned();
         if let Some(session) = session {
             tokio::task::spawn_blocking(move || session.terminate())

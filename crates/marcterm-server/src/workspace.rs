@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::workspaces::SessionState;
@@ -6,7 +7,8 @@ use axum::Json;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use marcterm_protocol::{
-    LayoutDocument, MAX_CONTROL_MESSAGE, WorkspaceCommand, WorkspaceLayout, WorkspacePanel,
+    AgentPanel, AgentTarget, LayoutDocument, MAX_CONTROL_MESSAGE, WorkspaceCommand,
+    WorkspaceLayout, WorkspacePanel,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -223,9 +225,9 @@ impl SharedLayout {
         terminals: &mut Vec<(String, Option<std::path::PathBuf>)>,
     ) {
         match panel {
-            WorkspacePanel::Leaf { session_id, cwd } => {
-                terminals.push((session_id.clone(), cwd.clone()))
-            }
+            WorkspacePanel::Leaf {
+                session_id, cwd, ..
+            } => terminals.push((session_id.clone(), cwd.clone())),
             WorkspacePanel::Horizontal(first, second) | WorkspacePanel::Vertical(first, second) => {
                 Self::collect_terminals(first, terminals);
                 Self::collect_terminals(second, terminals);
@@ -241,6 +243,9 @@ impl SharedLayout {
                     && let Some(replacement) = replacements.get(session_id)
                 {
                     *session_id = replacement.clone();
+                    if let Some(Value::Object(agent)) = leaf.get_mut("agent") {
+                        agent.remove("activity");
+                    }
                 }
                 for value in object.values_mut() {
                     Self::map_snapshot(value, replacements);
@@ -253,6 +258,77 @@ impl SharedLayout {
             }
             _ => {}
         }
+    }
+
+    pub(crate) async fn publish_agent(
+        state: &SessionState,
+        target: &AgentTarget,
+        agent: AgentPanel,
+        cwd: PathBuf,
+        session_id: &str,
+    ) -> Result<LayoutDocument, ApiError> {
+        let mut layout = state.layout.lock().await;
+        state.ensure_running()?;
+        let mut workspace = layout.workspace()?;
+        let panel_id = agent.panel_id;
+        workspace
+            .publish_agent(target, agent, cwd, session_id.to_owned())
+            .map_err(ApiError::bad_request)?;
+        workspace.validate().map_err(ApiError::bad_request)?;
+        let mut candidate = layout.clone();
+        candidate.snapshot = Some(Self::encode_workspace(workspace)?);
+        candidate
+            .panel_keys
+            .insert(session_id.to_owned(), panel_id.to_string());
+        Ok(layout.commit(state, candidate).await?.document())
+    }
+
+    #[cfg(unix)]
+    pub(crate) async fn update_agent(
+        state: &SessionState,
+        terminal: &str,
+        update: impl FnOnce(&mut WorkspaceLayout) -> Result<bool, String>,
+    ) -> Result<(), ApiError> {
+        state.ensure_running()?;
+        if !state.find_session(terminal).await?.is_running() {
+            return Err(ApiError::bad_request("Bot terminal has exited"));
+        }
+        let mut layout = state.layout.lock().await;
+        state.ensure_running()?;
+        let mut workspace = layout.workspace()?;
+        if update(&mut workspace).map_err(ApiError::bad_request)? {
+            let mut candidate = layout.clone();
+            candidate.snapshot = Some(Self::encode_workspace(workspace)?);
+            layout.commit(state, candidate).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn move_agent(
+        state: &SessionState,
+        terminal: &str,
+        project: &PathBuf,
+        worktree: PathBuf,
+    ) -> Result<(), ApiError> {
+        let mut layout = state.layout.lock().await;
+        state.ensure_running()?;
+        let mut workspace = layout.workspace()?;
+        if workspace
+            .agent_location(terminal)
+            .is_some_and(|(root, tab)| {
+                root == Some(project) && tab.worktree.as_ref() == Some(&worktree)
+            })
+        {
+            return Ok(());
+        }
+        workspace
+            .move_agent(terminal, project, worktree)
+            .map_err(ApiError::bad_request)?;
+        workspace.validate().map_err(ApiError::bad_request)?;
+        let mut candidate = layout.clone();
+        candidate.snapshot = Some(Self::encode_workspace(workspace)?);
+        layout.commit(state, candidate).await?;
+        Ok(())
     }
 
     pub(crate) async fn command(
@@ -285,10 +361,8 @@ impl SharedLayout {
                 return Err(ApiError::bad_request("Terminal session does not exist"));
             }
         }
-        let snapshot = serde_json::to_value(workspace).map_err(ApiError::internal)?;
-        Self::validate_size(&snapshot)?;
         let mut candidate = layout.clone();
-        candidate.snapshot = Some(Arc::new(snapshot));
+        candidate.snapshot = Some(Self::encode_workspace(workspace)?);
         let removed: Vec<_> = previous
             .difference(&current)
             .map(|id| (id.clone(), candidate.panel_key(id)))
@@ -303,6 +377,12 @@ impl SharedLayout {
             state.close_panel_terminal(&id, &key).await?;
         }
         Ok(document)
+    }
+
+    fn encode_workspace(workspace: WorkspaceLayout) -> Result<Arc<Value>, ApiError> {
+        let snapshot = serde_json::to_value(workspace).map_err(ApiError::internal)?;
+        Self::validate_size(&snapshot)?;
+        Ok(Arc::new(snapshot))
     }
 
     fn validate_size(snapshot: &Value) -> Result<(), ApiError> {

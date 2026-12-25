@@ -924,7 +924,7 @@ fn home_creates_renames_and_reopens_sessions() {
         click_label(&mut runner, "Connect");
         wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
         assert!(label_exists(&runner, "just now"));
-        assert!(label_exists(&runner, "New session"));
+        assert!(label_exists(&runner, "New workspace"));
         assert!(label_exists(&runner, "Work"));
         assert!(label_exists(&runner, "Personal"));
         assert!(!label_exists(&runner, "Recent sessions"));
@@ -1000,7 +1000,7 @@ fn home_creates_renames_and_reopens_sessions() {
             .runtime
             .block_on(connection.workspace_sessions())
             .unwrap();
-        click_label(&mut runner, "New session");
+        click_label(&mut runner, "New workspace");
         wait_for(&mut runner, |runner| terminal_count(runner) == 1);
         let sessions = server
             .runtime
@@ -1061,7 +1061,7 @@ fn home_creates_renames_and_reopens_sessions() {
 
         manage_sessions(&mut runner);
         wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
-        click_label(&mut runner, "New session");
+        click_label(&mut runner, "New workspace");
         wait_for(&mut runner, |runner| terminal_count(runner) == 1);
         assert_eq!(
             server
@@ -2030,6 +2030,7 @@ fn observed_terminal_can_take_control_and_fit_its_own_viewport() {
                 layout: WorkspacePanel::Leaf {
                     session_id: session.id.clone(),
                     cwd: Some(PathBuf::from(&session.cwd)),
+                    agent: None,
                 },
             },
         }))

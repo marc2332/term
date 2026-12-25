@@ -1,10 +1,13 @@
 mod actions;
+mod bots;
 mod branches;
 mod drag;
 mod groups;
+mod heading;
 mod menus;
 mod sections;
 mod tabs;
+mod worktree_item;
 mod worktrees;
 
 use std::collections::HashMap;
@@ -16,7 +19,9 @@ use freya::radio::*;
 
 use crate::shell::chrome::Titlebar;
 use crate::shell::workspace::WorkspaceViewport;
+use crate::shell::workspace::bot_profiles::BotUi;
 use crate::shell::workspace::tab_bar::actions::bottom_actions;
+use crate::shell::workspace::tab_bar::bots::BotRow;
 use crate::shell::workspace::tab_bar::branches::BranchRow;
 use crate::shell::workspace::tab_bar::drag::SidebarItem;
 use crate::shell::workspace::tab_bar::groups::{GroupRow, GroupTarget};
@@ -30,6 +35,9 @@ use marcterm_ui::workspace::current_backend;
 
 pub(crate) use crate::shell::workspace::tab_bar::drag::drag_preview;
 
+const LEADING_INSET: f32 = 6.;
+const TRAILING_INSET: f32 = 6.;
+
 #[derive(PartialEq, Clone, Copy)]
 pub struct TabBar;
 
@@ -38,6 +46,8 @@ impl Component for TabBar {
         let viewport = use_hook(WorkspaceViewport::get);
         let radio = use_radio(AppChannel::Tabs);
         let mut tick = use_state(|| 0u32);
+        let bots = use_hook(BotUi::get);
+        let theme = use_theme();
 
         // Update age labels every minute.
         use_future(move || async move {
@@ -50,6 +60,7 @@ impl Component for TabBar {
             let _ = *tick.read();
             let state = radio.read();
             let sidebar_collapsed = *viewport.sidebar_collapsed.read();
+            let scale = *theme.read().get_var::<f32>(TextRole::Control.key()) / 14.;
             let index_of: HashMap<TabId, usize> = state
                 .display_order()
                 .into_iter()
@@ -122,7 +133,9 @@ impl Component for TabBar {
                 }
                 let worktree_row = |entry: WorktreeEntry, index: usize, in_group: bool| {
                     let open_tab = entry.tab.and_then(|id| state.tab(id));
-                    let content = WorkspaceRow::for_worktree(&entry.worktree, open_tab);
+                    let content = WorkspaceRow::for_desktop_worktree(&entry.worktree, open_tab);
+                    let show_diff = !sidebar_collapsed
+                        && entry.worktree.diff.is_some_and(|diff| !diff.is_clean());
                     SidebarItem::Worktree(WorktreeRow {
                         project_id: project.id,
                         index,
@@ -135,6 +148,7 @@ impl Component for TabBar {
                             active: active_id == Some(t.id),
                         }),
                         content,
+                        height: WorktreeRow::desktop_height(scale, show_diff),
                         compact: sidebar_collapsed,
                     })
                 };
@@ -173,33 +187,57 @@ impl Component for TabBar {
             let mut loose: Vec<SidebarItem> = vec![];
             tab_section(
                 &mut loose,
-                state.tabs.iter().filter(|t| t.project.is_none()).collect(),
+                state
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.project.is_none() && tab.panels.agent().is_none())
+                    .collect(),
                 None,
             );
             if !state.projects.is_empty() && !loose.is_empty() {
-                items.push(SidebarItem::Divider);
+                items.push(SidebarItem::Divider("loose"));
             }
             items.extend(loose);
-            items.push(SidebarItem::LooseDrop);
-            (items, sidebar_collapsed)
+            let mut rows = Vec::new();
+            BotRow::append_catalog(&mut rows, &state, bots, sidebar_collapsed);
+            for item in items {
+                let tab = match &item {
+                    SidebarItem::Worktree(row) => row
+                        .tab
+                        .and_then(|tab| state.tab(tab.id))
+                        .map(|tab| (tab, row.index, row.in_group)),
+                    _ => None,
+                };
+                rows.push(item);
+                if !sidebar_collapsed && let Some((tab, index, grouped)) = tab {
+                    BotRow::append_worktree(
+                        &mut rows,
+                        tab,
+                        index,
+                        active_id == Some(tab.id),
+                        grouped,
+                    );
+                }
+            }
+            rows.push(SidebarItem::LooseDrop);
+            (rows, sidebar_collapsed, scale)
         });
         let backend = use_hook(current_backend);
 
         let has_device_picker = backend.is_some();
-        let (items, sidebar_collapsed) = items.read().clone();
-        let sizes: Vec<_> = items.iter().map(SidebarItem::size).collect();
+        let (items, sidebar_collapsed, scale) = items.read().clone();
+        let sizes: Vec<_> = items.iter().map(|item| item.size(scale)).collect();
         let length = items.len();
         let list = VirtualScrollView::new_with_data(items, move |item, items| {
             rect()
                 .key(items[item.index].row_key())
                 .width(Size::fill())
                 .height(Size::px(item.size))
-                .padding((0., 0., 4., 0.))
+                .padding((0., 0., SidebarItem::GAP, 0.))
                 .child(items[item.index].element(radio))
         })
         .length(length)
         .item_size(move |index: usize| sizes[index])
-        .show_scrollbar(false)
         .width(Size::fill())
         .height(Size::flex(1.));
 

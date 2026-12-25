@@ -100,11 +100,13 @@ impl Tab {
             .unwrap_or_default()
     }
 
+    pub fn panel_progress(&self, panel_id: AccessibilityId) -> Option<ProgressReport> {
+        self.panel_progress.get(&panel_id).copied()
+    }
+
     pub fn progress(&self) -> Option<ProgressReport> {
-        self.panel_progress
-            .get(&self.active_panel)
-            .or_else(|| self.panel_progress.values().next())
-            .copied()
+        self.panel_progress(self.active_panel)
+            .or_else(|| self.panel_progress.values().next().copied())
     }
 
     pub fn display_title(&self) -> &str {

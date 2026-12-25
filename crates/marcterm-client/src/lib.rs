@@ -10,7 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use marcterm_projects::{ProjectInfo, Worktree};
-use marcterm_protocol::API_PROTOCOL_VERSION;
+use marcterm_protocol::{
+    API_PROTOCOL_VERSION, AgentCatalog, AgentProfileDefinition, AgentProfileDraft,
+    LaunchAgentRequest, LayoutDocument, TabId, UpdateAgentProfile,
+};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -26,6 +29,7 @@ pub struct SessionInfo {
     pub rows: u16,
     pub columns: u16,
     pub controller_attached: bool,
+    pub root_is_shell: bool,
     pub exited: bool,
     pub exit_code: Option<u32>,
     pub first_sequence: u64,
@@ -73,6 +77,11 @@ pub struct RequestError {
 impl RequestError {
     pub fn is_unauthorized(&self) -> bool {
         self.status == Some(StatusCode::UNAUTHORIZED)
+    }
+
+    pub fn is_ambiguous_agent_launch(&self) -> bool {
+        self.status
+            .is_none_or(|status| status.is_server_error() || status == StatusCode::CONFLICT)
     }
 
     fn transport(error: impl ToString) -> Self {
@@ -288,14 +297,68 @@ impl Connection {
         path: &str,
         value: Value,
     ) -> Result<T, String> {
-        Self::response_json(
-            self.request(method, path)
-                .json(&value)
-                .send()
-                .await
-                .map_err(|error| error.to_string())?,
-        )
-        .await
+        self.send_classified(method, path, &value)
+            .await
+            .map_err(Into::into)
+    }
+
+    async fn send_classified<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        value: &impl Serialize,
+    ) -> Result<T, RequestError> {
+        let response = self
+            .request(method, path)
+            .json(value)
+            .send()
+            .await
+            .map_err(RequestError::transport)?;
+        Self::response_json_classified(response).await
+    }
+
+    pub async fn agent_catalog(&self) -> Result<AgentCatalog, RequestError> {
+        self.get_classified("/api/sessions/agents").await
+    }
+
+    pub async fn launch_agent(
+        &self,
+        request: &LaunchAgentRequest,
+    ) -> Result<LayoutDocument, RequestError> {
+        self.send_classified(Method::POST, "/api/sessions/agents", request)
+            .await
+    }
+
+    pub async fn agent_profile(&self, id: TabId) -> Result<AgentProfileDefinition, RequestError> {
+        self.get_classified(&format!("/api/agent-profiles/{id}"))
+            .await
+    }
+
+    pub async fn create_agent_profile(
+        &self,
+        draft: &AgentProfileDraft,
+    ) -> Result<AgentProfileDefinition, RequestError> {
+        self.send_classified(Method::POST, "/api/agent-profiles", draft)
+            .await
+    }
+
+    pub async fn update_agent_profile(
+        &self,
+        id: TabId,
+        request: &UpdateAgentProfile,
+    ) -> Result<AgentProfileDefinition, RequestError> {
+        self.send_classified(Method::PUT, &format!("/api/agent-profiles/{id}"), request)
+            .await
+    }
+
+    pub async fn remove_agent_profile(&self, id: TabId, revision: u64) -> Result<(), RequestError> {
+        let response = self
+            .request(Method::DELETE, &format!("/api/agent-profiles/{id}"))
+            .query(&[("revision", revision)])
+            .send()
+            .await
+            .map_err(RequestError::transport)?;
+        Self::response_json_classified(response).await
     }
 
     pub async fn control(&self) -> ControlHandle {

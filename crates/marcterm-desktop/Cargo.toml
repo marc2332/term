@@ -18,8 +18,10 @@ simulate-android = ["dep:marcterm-android", "dep:async-channel"]
 async-channel = { version = "2", optional = true }
 async-io.workspace = true
 rio-vt = { version = "=0.5.29", default-features = false }
+shell-words = "1"
 freya-gestures.workspace = true
 marcterm-projects.workspace = true
+marcterm-protocol.workspace = true
 marcterm-android = { path = "../marcterm-android", optional = true }
 dirs.workspace = true
 marcterm-ui.workspace = true
@@ -33,7 +35,6 @@ clap.workspace = true
 
 [dev-dependencies]
 marcterm-client.workspace = true
-marcterm-protocol.workspace = true
 axum = "0.8"
 keyring-core = "1"
 freya-testing.workspace = true

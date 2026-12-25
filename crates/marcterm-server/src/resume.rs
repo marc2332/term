@@ -25,6 +25,8 @@ struct TrustRule {
     owner_executable: Option<PathBuf>,
     program_path: Option<PathBuf>,
     #[serde(default)]
+    discard_reported_suffix: bool,
+    #[serde(default)]
     directories: Vec<PathBuf>,
 }
 
@@ -77,6 +79,11 @@ impl ResumeConfig {
     pub(crate) fn validate(&self) -> Result<(), String> {
         for (name, rule) in &self.trust {
             Self::validate_command(name, &rule.command)?;
+            if rule.discard_reported_suffix && rule.owner_executable.is_none() {
+                return Err(format!(
+                    "Resume rule {name} requires owner_executable to discard reported arguments"
+                ));
+            }
             if rule
                 .program_path
                 .as_ref()
@@ -184,7 +191,8 @@ impl ResumeConfig {
     }
 
     fn trust_matches(rule: &TrustRule, command: &[String], cwd: &Path) -> bool {
-        command.len() == rule.command.len()
+        command.len() >= rule.command.len()
+            && (rule.discard_reported_suffix || command.len() == rule.command.len())
             && command
                 .iter()
                 .zip(&rule.command)
@@ -214,7 +222,7 @@ impl ResumeConfig {
         let snapshot = terminal.resume_snapshot()?;
         let process = snapshot.process;
         if let Some(report) = snapshot.report {
-            let (command, cwd) = report.command?;
+            let (mut command, cwd) = report.command?;
             let Some(cwd) = cwd.canonicalize().ok().filter(|cwd| cwd.is_dir()) else {
                 if report_changed {
                     tracing::info!(terminal = %terminal.id, "Resume report rejected: working directory is unavailable");
@@ -222,7 +230,7 @@ impl ResumeConfig {
                 return None;
             };
             let mut reason = "command or directory does not match a trust rule";
-            let owner_executable = self.trust.values().find_map(|rule| {
+            let matched_rule = self.trust.values().find_map(|rule| {
                 if !Self::trust_matches(rule, &command, &cwd) {
                     return None;
                 }
@@ -231,19 +239,21 @@ impl ResumeConfig {
                     return None;
                 };
                 reason = "foreground executable does not match the trust rule";
-                match &rule.owner_executable {
+                let owner_executable = match &rule.owner_executable {
                     Some(path) => (Self::canonical_executable(path).as_ref()
                         == Some(&process.executable))
                     .then(|| Some(process.executable.clone())),
                     None => Self::process_runs(&process, &executable).then_some(None),
-                }
+                }?;
+                Some((rule.command.len(), owner_executable))
             });
-            let Some(owner_executable) = owner_executable else {
+            let Some((trusted_length, owner_executable)) = matched_rule else {
                 if report_changed {
                     tracing::info!(terminal = %terminal.id, reason, "Resume report rejected");
                 }
                 return None;
             };
+            command.truncate(trusted_length);
             return Some(Record {
                 uid,
                 cwd,
@@ -310,6 +320,7 @@ impl ResumeConfig {
                     owner_matches && Self::trust_matches(rule, &command, &cwd)
                 })?;
                 let executable = Self::report_executable(rule, &command)?;
+                command.truncate(rule.command.len());
                 if rule.program_path.is_some() {
                     command[0] = executable.into_os_string().into_string().ok()?;
                 }

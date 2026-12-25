@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -12,6 +14,7 @@ use axum::{Json, Router};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::sync::{Mutex, Semaphore};
 
+use crate::agents::AgentStore;
 use crate::api::projects::WorktreeCache;
 use crate::auth::Auth;
 use crate::config::ResumeConfig;
@@ -21,6 +24,7 @@ use crate::sessions::Session;
 use crate::workspace;
 use crate::workspaces::{self, WorkspaceSession};
 
+mod agents;
 mod auth;
 mod directories;
 pub(crate) mod projects;
@@ -37,6 +41,16 @@ pub struct ServerState {
     inner: Arc<ServerStateInner>,
 }
 
+#[cfg(unix)]
+pub(crate) struct WeakServerState(Weak<ServerStateInner>);
+
+#[cfg(unix)]
+impl WeakServerState {
+    pub(crate) fn upgrade(&self) -> Option<ServerState> {
+        self.0.upgrade().map(|inner| ServerState { inner })
+    }
+}
+
 impl Deref for ServerState {
     type Target = ServerStateInner;
 
@@ -48,6 +62,7 @@ impl Deref for ServerState {
 #[derive(Clone)]
 pub struct ServerStateInner {
     pub(crate) resume: Arc<ResumeConfig>,
+    pub(crate) agents: Arc<AgentStore>,
     pub auth: Arc<Auth>,
     pub sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
     server_id: Arc<String>,
@@ -66,6 +81,11 @@ pub struct ServerStateInner {
 }
 
 impl ServerState {
+    #[cfg(unix)]
+    pub(crate) fn downgrade(&self) -> WeakServerState {
+        WeakServerState(Arc::downgrade(&self.inner))
+    }
+
     pub fn new(auth: Auth, server_id: String) -> Self {
         Self {
             inner: Arc::new(ServerStateInner {
@@ -75,6 +95,7 @@ impl ServerState {
                 server_id: Arc::new(server_id),
                 shell: None,
                 resume: Arc::default(),
+                agents: Arc::default(),
                 session_creation: Arc::new(Mutex::new(())),
                 session_creation_requests: Arc::new(Semaphore::new(MAX_SESSION_CREATION_REQUESTS)),
                 logins: Arc::new(Semaphore::new(2)),
@@ -173,6 +194,8 @@ impl ServerState {
         for session in self.all_terminals().await {
             let _ = tokio::task::spawn_blocking(move || session.terminate()).await;
         }
+        #[cfg(unix)]
+        self.agents.checkouts.lock().await.clear();
     }
 }
 
@@ -249,6 +272,7 @@ pub fn router(state: ServerState) -> Router {
         .merge(system::protected_routes())
         .merge(auth::protected_routes())
         .merge(sessions::routes())
+        .merge(agents::routes())
         .merge(streams::routes())
         .merge(directories::routes())
         .merge(projects::routes())

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
 use marcterm_projects::{ArchiveOutcome, Branch, ProjectRepository};
 use serde::Deserialize;
 
@@ -34,20 +34,76 @@ async fn archive(
             "Provide between 1 and 1024 worktrees",
         ));
     }
-    let key = WorktreeCache::key(main.clone()).await;
-    let preview = request.preview;
-    let outcome = tokio::task::spawn_blocking(move || {
-        ProjectRepository::open(&main)?.archive(&request.worktrees, request.force, preview)
-    })
-    .await;
-
-    if !preview && !matches!(outcome, Ok(Ok(ArchiveOutcome::NeedsConfirmation(_)))) {
-        state.worktrees.invalidate(&key).await;
-    }
-    outcome
+    tokio::spawn(async move { state.archive_worktrees(main, request).await })
+        .await
         .map_err(ApiError::internal)?
         .map(Json)
-        .map_err(ApiError::bad_request)
+}
+
+impl ServerState {
+    async fn archive_worktrees(
+        &self,
+        main: PathBuf,
+        request: ArchiveRequest,
+    ) -> Result<ArchiveOutcome, ApiError> {
+        let key = WorktreeCache::key(main.clone()).await;
+        let preview = request.preview;
+        let _creation = if preview {
+            None
+        } else {
+            let guard = self.session_creation.lock().await;
+            self.ensure_running()?;
+            self.guard_agent_checkouts(&request.worktrees).await?;
+            Some(guard)
+        };
+        let outcome = tokio::task::spawn_blocking(move || {
+            ProjectRepository::open(&main)?.archive(&request.worktrees, request.force, preview)
+        })
+        .await;
+
+        if !preview && !matches!(outcome, Ok(Ok(ArchiveOutcome::NeedsConfirmation(_)))) {
+            self.worktrees.invalidate(&key).await;
+        }
+        outcome
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::bad_request)
+    }
+
+    async fn guard_agent_checkouts(&self, worktrees: &[PathBuf]) -> Result<(), ApiError> {
+        let mut requested = std::collections::HashSet::new();
+        for path in worktrees {
+            if let Ok(path) = tokio::fs::canonicalize(path).await {
+                requested.insert(path);
+            }
+        }
+        let sessions: Vec<_> = self
+            .workspace_sessions
+            .lock()
+            .await
+            .values()
+            .cloned()
+            .collect();
+        for session in sessions {
+            let workspace = session.layout.lock().await.workspace()?;
+            for tab in workspace
+                .projects
+                .into_iter()
+                .flat_map(|project| project.tabs)
+            {
+                if tab.layout.agents().next().is_some()
+                    && let Some(path) = tab.worktree
+                    && let Ok(path) = tokio::fs::canonicalize(path).await
+                    && requested.contains(&path)
+                {
+                    return Err(ApiError(
+                        StatusCode::CONFLICT,
+                        "Close bot panels using this worktree before archiving it".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]

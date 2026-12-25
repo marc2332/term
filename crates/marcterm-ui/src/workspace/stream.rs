@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use freya::prelude::*;
 use freya::terminal::*;
 use marcterm_client::{StreamCommand, StreamEvent, TerminalEvents};
+use marcterm_protocol::AgentPanel;
 
 use crate::workspace::{RemotePhase, WorkspaceBackend};
 
@@ -127,8 +128,16 @@ pub(super) fn connect_terminal(
     workspace_backend: Rc<WorkspaceBackend>,
     cwd: Option<PathBuf>,
     existing: Option<String>,
+    agent: Option<&AgentPanel>,
 ) -> Result<TerminalHandle, TerminalError> {
     let id = TerminalId::new();
+    let is_agent = agent.is_some();
+    let observe = agent.is_some_and(|agent| {
+        !workspace_backend
+            .local_agent_launches
+            .borrow_mut()
+            .remove(&agent.panel_id)
+    });
     if let Some(session_id) = &existing {
         workspace_backend
             .metadata
@@ -196,13 +205,17 @@ pub(super) fn connect_terminal(
                         .await?
                 };
 
-                let stream = connection.terminal(info.id.clone(), false).await?;
+                let stream = connection.terminal(info.id.clone(), observe).await?;
                 Ok((info, stream))
             }
             .await
         };
         match result {
             Ok((info, stream)) => {
+                if is_agent && info.root_is_shell {
+                    let mut fallbacks = backend.agent_shell_fallbacks;
+                    fallbacks.write().insert(id);
+                }
                 let mut grids = backend.grids;
                 grids.write().insert(id, (info.rows, info.columns));
                 backend

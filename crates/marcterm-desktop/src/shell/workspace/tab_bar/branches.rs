@@ -7,7 +7,7 @@ use freya::radio::use_radio;
 use marcterm_ui::WorkspaceRow;
 use marcterm_ui::state::{AppAction, AppChannel, ProjectId};
 
-use crate::shell::workspace::tab_bar::worktrees::WorktreeRow;
+use crate::shell::workspace::tab_bar::worktree_item::WorktreeItem;
 
 #[derive(PartialEq, Clone)]
 pub(crate) struct BranchRow {
@@ -53,7 +53,7 @@ impl Component for BranchRow {
                 })
                 .overline()
                 .color((110, 110, 120));
-            WorktreeRow::sidebar_content(
+            WorktreeItem::content(
                 WorkspaceRow::for_branch(&self.name, icon)
                     .age(self.last_commit.and_then(|time| time.elapsed().ok()))
                     .trailing(badge),

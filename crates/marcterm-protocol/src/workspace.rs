@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::TabId;
+use crate::{AgentActivity, AgentPanel, AgentTarget, TabId};
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct WorkspaceSessionInfo {
@@ -68,6 +68,8 @@ pub enum WorkspacePanel {
     Leaf {
         cwd: Option<PathBuf>,
         session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<AgentPanel>,
     },
     Horizontal(Box<Self>, Box<Self>),
     Vertical(Box<Self>, Box<Self>),
@@ -140,6 +142,44 @@ impl WorkspacePanel {
         }
     }
 
+    pub fn agent(&self) -> Option<&AgentPanel> {
+        match self {
+            Self::Leaf { agent, .. } => agent.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn agents(&self) -> impl Iterator<Item = &AgentPanel> {
+        let mut pending = vec![self];
+        std::iter::from_fn(move || {
+            while let Some(panel) = pending.pop() {
+                match panel {
+                    Self::Leaf {
+                        agent: Some(agent), ..
+                    } => return Some(agent),
+                    Self::Leaf { .. } => {}
+                    Self::Horizontal(first, second) | Self::Vertical(first, second) => {
+                        pending.push(second);
+                        pending.push(first);
+                    }
+                }
+            }
+            None
+        })
+    }
+
+    fn agent_mut(&mut self, terminal: &str) -> Option<&mut AgentPanel> {
+        match self {
+            Self::Leaf {
+                session_id, agent, ..
+            } if session_id == terminal => agent.as_mut(),
+            Self::Horizontal(first, second) | Self::Vertical(first, second) => first
+                .agent_mut(terminal)
+                .or_else(|| second.agent_mut(terminal)),
+            _ => None,
+        }
+    }
+
     fn split(&mut self, target: &str, replacement: &Self, vertical: bool) -> bool {
         match self {
             Self::Leaf { session_id, .. } if session_id == target => {
@@ -179,9 +219,9 @@ impl WorkspacePanel {
         }
     }
 
-    fn leaf(&self, target: &str) -> Option<Self> {
+    fn leaf(&self, target: &str) -> Option<&Self> {
         match self {
-            Self::Leaf { session_id, .. } => (session_id == target).then(|| self.clone()),
+            Self::Leaf { session_id, .. } => (session_id == target).then_some(self),
             Self::Horizontal(first, second) | Self::Vertical(first, second) => {
                 first.leaf(target).or_else(|| second.leaf(target))
             }
@@ -201,7 +241,162 @@ impl WorkspacePanel {
     }
 }
 
+impl WorkspaceTab {
+    pub fn is_standalone_agent(&self) -> bool {
+        self.worktree.is_none() && self.layout.agent().is_some()
+    }
+}
+
 impl WorkspaceLayout {
+    pub fn has_agent_panel(&self, panel_id: TabId) -> bool {
+        self.loose_tabs
+            .iter()
+            .chain(self.projects.iter().flat_map(|project| &project.tabs))
+            .any(|tab| tab.layout.agents().any(|agent| agent.panel_id == panel_id))
+    }
+
+    pub fn publish_agent(
+        &mut self,
+        target: &AgentTarget,
+        agent: AgentPanel,
+        cwd: PathBuf,
+        session_id: String,
+    ) -> Result<(), String> {
+        if self.has_agent_panel(agent.panel_id) {
+            return Err("Bot panel already exists".into());
+        }
+        let panel_id = agent.panel_id;
+        let leaf = WorkspacePanel::Leaf {
+            cwd: Some(cwd),
+            session_id,
+            agent: Some(agent),
+        };
+        match target {
+            AgentTarget::Standalone => self.loose_tabs.push(WorkspaceTab {
+                id: panel_id,
+                worktree: None,
+                custom_title: None,
+                group: None,
+                layout: leaf,
+                active_leaf: 0,
+            }),
+            AgentTarget::WorktreeSplit {
+                project,
+                worktree,
+                target_session_id,
+                vertical,
+            } => {
+                let tab = self
+                    .tabs_mut(Some(project))?
+                    .iter_mut()
+                    .find(|tab| tab.worktree.as_ref() == Some(worktree))
+                    .ok_or("Worktree is no longer open")?;
+                if !tab.layout.split(target_session_id, &leaf, *vertical) {
+                    return Err("Source panel is no longer open".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn agent_location(&self, session_id: &str) -> Option<(Option<&PathBuf>, &WorkspaceTab)> {
+        self.projects
+            .iter()
+            .flat_map(|project| project.tabs.iter().map(|tab| (Some(&project.root), tab)))
+            .chain(self.loose_tabs.iter().map(|tab| (None, tab)))
+            .find(|(_, tab)| {
+                tab.layout
+                    .leaf(session_id)
+                    .and_then(WorkspacePanel::agent)
+                    .is_some()
+            })
+    }
+
+    pub fn set_agent_title(&mut self, terminal: &str, title: String) -> Result<bool, String> {
+        if !AgentPanel::valid_title(&title) {
+            return Err("Use a single-line panel title of 1 to 72 characters".into());
+        }
+        let agent = self.agent_mut(terminal)?;
+        let title = title.trim();
+        if agent.title.as_deref() == Some(title) {
+            return Ok(false);
+        }
+        agent.title = Some(title.to_owned());
+        Ok(true)
+    }
+
+    pub fn set_agent_activity(
+        &mut self,
+        terminal: &str,
+        activity: AgentActivity,
+    ) -> Result<bool, String> {
+        let agent = self.agent_mut(terminal)?;
+        if agent.activity == Some(activity) {
+            return Ok(false);
+        }
+        agent.activity = Some(activity);
+        Ok(true)
+    }
+
+    fn agent_mut(&mut self, terminal: &str) -> Result<&mut AgentPanel, String> {
+        self.loose_tabs
+            .iter_mut()
+            .chain(
+                self.projects
+                    .iter_mut()
+                    .flat_map(|project| &mut project.tabs),
+            )
+            .find_map(|tab| tab.layout.agent_mut(terminal))
+            .ok_or_else(|| "Bot panel is no longer open".into())
+    }
+
+    pub fn move_agent(
+        &mut self,
+        session_id: &str,
+        project: &PathBuf,
+        worktree: PathBuf,
+    ) -> Result<(), String> {
+        let (original_project, source) = self
+            .agent_location(session_id)
+            .ok_or("Bot panel is no longer open")?;
+        if original_project.is_some_and(|root| root != project) {
+            return Err("Bot panel belongs to a different project".into());
+        }
+        if source.worktree.as_ref() == Some(&worktree) {
+            return Err("Bot panel is already in this worktree".into());
+        }
+        let source_id = source.id;
+        let leaf = source
+            .layout
+            .leaf(session_id)
+            .cloned()
+            .ok_or("Bot panel is no longer open")?;
+        self.tabs_mut(Some(project))?;
+        self.apply(WorkspaceCommand::ClosePanel {
+            tab_id: source_id,
+            session_id: session_id.to_owned(),
+        })?;
+
+        let tabs = self.tabs_mut(Some(project))?;
+        if let Some(tab) = tabs
+            .iter_mut()
+            .find(|tab| tab.worktree.as_ref() == Some(&worktree))
+        {
+            let current = std::mem::replace(&mut tab.layout, leaf.clone());
+            tab.layout = WorkspacePanel::Horizontal(Box::new(current), Box::new(leaf));
+        } else {
+            tabs.push(WorkspaceTab {
+                id: TabId::new(),
+                worktree: Some(worktree),
+                custom_title: None,
+                group: None,
+                layout: leaf,
+                active_leaf: 0,
+            });
+        }
+        Ok(())
+    }
+
     pub fn session_ids(&self) -> Vec<String> {
         let mut ids = Vec::new();
         for tab in self
@@ -217,6 +412,7 @@ impl WorkspaceLayout {
     pub fn validate(&self) -> Result<(), String> {
         let mut tabs = HashSet::new();
         let mut projects = HashSet::new();
+        let mut agent_ids = HashSet::new();
         for project in &self.projects {
             if !project.root.is_absolute() || !projects.insert(&project.root) {
                 return Err("Invalid or duplicate project root".into());
@@ -229,6 +425,26 @@ impl WorkspaceLayout {
         {
             if !tabs.insert(tab.id) {
                 return Err("Invalid or duplicate tab ID".into());
+            }
+            for agent in tab.layout.agents() {
+                if !agent_ids.insert(agent.panel_id)
+                    || agent.profile.name.trim().is_empty()
+                    || agent.profile.name.len() > 128
+                    || agent.profile.name.chars().any(char::is_control)
+                    || agent
+                        .title
+                        .as_deref()
+                        .is_some_and(|title| !AgentPanel::valid_title(title))
+                {
+                    return Err("Invalid or duplicate bot panel".into());
+                }
+            }
+        }
+        for tab in &self.loose_tabs {
+            if tab.layout.agents().next().is_some()
+                && (!tab.is_standalone_agent() || tab.group.is_some())
+            {
+                return Err("Standalone bots must be ungrouped single panels".into());
             }
         }
         let ids = self.session_ids();
@@ -334,6 +550,9 @@ impl WorkspaceLayout {
                 before,
             } => {
                 self.tabs_mut(project.as_ref())?;
+                if self.tab_mut(&tab_id)?.is_standalone_agent() {
+                    return Err("Standalone bots cannot be moved".into());
+                }
                 let tab = self.take_tab(&tab_id).ok_or("Tab is no longer open")?;
                 let tabs = self.tabs_mut(project.as_ref())?;
                 let index = before
@@ -342,7 +561,13 @@ impl WorkspaceLayout {
                     .unwrap_or(tabs.len());
                 tabs.insert(index, tab);
             }
-            WorkspaceCommand::SetTabGroup { tab_id, group } => self.tab_mut(&tab_id)?.group = group,
+            WorkspaceCommand::SetTabGroup { tab_id, group } => {
+                let tab = self.tab_mut(&tab_id)?;
+                if tab.is_standalone_agent() && group.is_some() {
+                    return Err("Standalone bots cannot be grouped".into());
+                }
+                tab.group = group;
+            }
             WorkspaceCommand::RenameTabGroup {
                 project,
                 name,
@@ -362,7 +587,14 @@ impl WorkspaceLayout {
                 vertical,
             } => {
                 let tab = self.tab_mut(&tab_id)?;
-                let replacement = WorkspacePanel::Leaf { cwd, session_id };
+                if tab.is_standalone_agent() {
+                    return Err("Standalone bots cannot be split".into());
+                }
+                let replacement = WorkspacePanel::Leaf {
+                    cwd,
+                    session_id,
+                    agent: None,
+                };
                 if !tab.layout.split(&target, &replacement, vertical) {
                     return Err("Panel is no longer open".into());
                 }
@@ -381,8 +613,16 @@ impl WorkspaceLayout {
                 second,
             } => {
                 let tab = self.tab_mut(&tab_id)?;
-                let first_leaf = tab.layout.leaf(&first).ok_or("Panel is no longer open")?;
-                let second_leaf = tab.layout.leaf(&second).ok_or("Panel is no longer open")?;
+                let first_leaf = tab
+                    .layout
+                    .leaf(&first)
+                    .cloned()
+                    .ok_or("Panel is no longer open")?;
+                let second_leaf = tab
+                    .layout
+                    .leaf(&second)
+                    .cloned()
+                    .ok_or("Panel is no longer open")?;
                 tab.layout.swap(&first, &second, &first_leaf, &second_leaf);
             }
         }

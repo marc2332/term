@@ -4,9 +4,10 @@ use freya::animation::*;
 use freya::prelude::*;
 use freya::radio::*;
 
-use marcterm_ui::state::{AppAction, AppChannel, AppRadio, Axis, PanelNode, TabId};
+use marcterm_ui::state::{AppChannel, Axis, PanelNode, TabId};
 
 use crate::shell::workspace::panel::Panel;
+use crate::shell::workspace::panel_chooser::{PanelChooser, SplitChooser, SplitRequest};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct ExpandedPanel(pub State<Option<(TabId, AccessibilityId)>>);
@@ -14,11 +15,6 @@ pub struct ExpandedPanel(pub State<Option<(TabId, AccessibilityId)>>);
 impl ExpandedPanel {
     pub fn get() -> Option<Self> {
         try_consume_context()
-    }
-
-    pub(crate) fn split(mut self, radio: AppRadio, axis: Axis) {
-        self.0.set_if_modified(None);
-        AppAction::SplitPanel(axis).dispatch(radio);
     }
 }
 
@@ -43,6 +39,7 @@ impl Component for TabContent {
             .expect("desktop expansion state")
             .0;
         let mut workspace_area = use_state(Area::zero);
+        let chooser = use_hook(SplitChooser::get);
 
         use_side_effect(move || {
             let expanded = *expanded_panel.read();
@@ -62,6 +59,10 @@ impl Component for TabContent {
         let font_family = state.font_family.as_deref();
 
         if let Some(tab) = state.tab(self.tab_id) {
+            let active_request = chooser.0.read();
+            let request = active_request
+                .as_ref()
+                .filter(|request| request.tab == tab.id);
             let expanded = expanded_panel
                 .read()
                 .filter(|(tab_id, panel_id)| {
@@ -81,32 +82,37 @@ impl Component for TabContent {
             rect()
                 .expanded()
                 .corner_radius(10.)
+                .vertical()
+                .content(Content::flex())
                 .a11y_alt("Panels workspace")
                 .on_sized(on_sized)
+                .maybe(expanded.is_some(), |workspace| {
+                    workspace.child(
+                        rect()
+                            .width(Size::window_percent(100.))
+                            .height(Size::window_percent(100.))
+                            .position(Position::new_global().left(0.).top(0.))
+                            .layer(Layer::OverlayLevel(2))
+                            .background(theme.read().color(ColorRole::Overlay))
+                            .a11y_alt("Shrink expanded panel")
+                            .on_press(on_press),
+                    )
+                })
                 .child(
                     rect()
-                        .width(Size::window_percent(100.))
-                        .height(Size::window_percent(100.))
-                        .position(Position::new_global().left(0.).top(0.))
-                        .layer(Layer::OverlayLevel(2))
-                        .interactive(expanded.is_some())
-                        .background(if expanded.is_some() {
-                            theme.read().color(ColorRole::Overlay)
-                        } else {
-                            Color::TRANSPARENT
-                        })
-                        .a11y_alt("Shrink expanded panel")
-                        .on_press(on_press),
+                        .width(Size::fill())
+                        .height(Size::flex(1.))
+                        .child(Self::render_node(
+                            &tab.panels,
+                            font_size,
+                            font_family,
+                            tab.id,
+                            &tab.panels.leaves(),
+                            expanded,
+                            *workspace_area.read(),
+                            request,
+                        )),
                 )
-                .child(Self::render_node(
-                    &tab.panels,
-                    font_size,
-                    font_family,
-                    tab.id,
-                    &tab.panels.leaves(),
-                    expanded,
-                    *workspace_area.read(),
-                ))
         } else {
             rect().expanded()
         }
@@ -122,11 +128,11 @@ impl TabContent {
         leaves: &[AccessibilityId],
         expanded: Option<AccessibilityId>,
         workspace_area: Area,
+        request: Option<&SplitRequest>,
     ) -> Element {
         match node {
-            PanelNode::Leaf(panel_id, handle, _) => rect()
-                .expanded()
-                .child(
+            PanelNode::Leaf(panel_id, handle, ..) => {
+                let terminal = rect().expanded().child(
                     rect()
                         .expanded()
                         .layer(Layer::OverlayLevel(1))
@@ -158,8 +164,25 @@ impl TabContent {
                                     tab_id,
                                 }),
                         ),
-                )
-                .into_element(),
+                );
+                if let Some(request) = request.filter(|request| request.source == *panel_id) {
+                    let direction = match request.axis {
+                        Axis::Horizontal => Direction::Horizontal,
+                        Axis::Vertical => Direction::Vertical,
+                    };
+                    ResizableContainer::new()
+                        .direction(direction)
+                        .panel(ResizablePanel::new(PanelSize::percent(50.)).child(terminal))
+                        .panel(
+                            ResizablePanel::new(PanelSize::percent(50.)).child(PanelChooser {
+                                request: request.clone(),
+                            }),
+                        )
+                        .into_element()
+                } else {
+                    terminal.into_element()
+                }
+            }
             PanelNode::Horizontal(left, right) | PanelNode::Vertical(left, right) => {
                 ResizableContainer::new()
                     .direction(if matches!(node, PanelNode::Horizontal(..)) {
@@ -176,6 +199,7 @@ impl TabContent {
                             leaves,
                             expanded,
                             workspace_area,
+                            request,
                         )),
                     )
                     .panel(
@@ -187,6 +211,7 @@ impl TabContent {
                             leaves,
                             expanded,
                             workspace_area,
+                            request,
                         )),
                     )
                     .into_element()

@@ -60,14 +60,27 @@ impl ComponentOwned for Panel {
                 .then(|| backend.grids.read().get(&id).copied().unwrap_or((24, 80)))
         });
         let observing = remote_phase == Some(RemotePhase::Observing);
+        let tab = state.tab(tab_id);
+        let close_bot_tab = tab.is_some_and(|tab| tab.panels.agent().is_some());
+        let fallback = backend
+            .as_ref()
+            .is_some_and(|backend| backend.agent_shell_fallbacks.read().contains(&id));
+        let fallback_name = tab
+            .filter(|_| fallback)
+            .and_then(|tab| tab.panels.leaf(panel_id)?.agent())
+            .map(|agent| agent.profile.name.clone());
         let allow_focus = Self::allows_focus(remote_phase.as_ref());
 
         let menu_backend = backend.clone();
         let menu = move || {
             let on_press = move |_| {
-                radio.async_apply(AppAction::ClosePanel {
-                    tab_id,
-                    panel: panel_id,
+                radio.async_apply(if close_bot_tab {
+                    AppAction::CloseTab { tab_id }
+                } else {
+                    AppAction::ClosePanel {
+                        tab_id,
+                        panel: panel_id,
+                    }
                 })
             };
 
@@ -182,6 +195,12 @@ impl ComponentOwned for Panel {
                                 })
                         }),
                 )
+                .maybe_child(fallback_name.map(|name| {
+                    label()
+                        .caption()
+                        .text(format!("Shell fallback · {name}"))
+                        .color((220, 180, 110))
+                }))
                 .child(TerminalSurface {
                     panel_id,
                     tab_id,

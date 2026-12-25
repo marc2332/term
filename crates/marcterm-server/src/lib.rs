@@ -1,3 +1,6 @@
+#[cfg(unix)]
+mod agent_checkout;
+mod agents;
 pub mod api;
 pub mod auth;
 pub mod config;

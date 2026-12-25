@@ -3,7 +3,7 @@ mod terminal;
 mod tree;
 
 pub(in crate::shell) use add_project::AddProject;
-pub(in crate::shell) use terminal::TerminalPage;
+pub(in crate::shell) use terminal::{BotTerminalPage, TerminalPage};
 pub(in crate::shell) use tree::SessionTree;
 
 use freya::prelude::*;

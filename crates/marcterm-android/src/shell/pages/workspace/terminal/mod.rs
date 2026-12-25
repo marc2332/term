@@ -1,4 +1,7 @@
+mod bot;
 mod controls;
+
+pub(in crate::shell) use bot::BotTerminalPage;
 mod panel;
 
 use freya::icons::lucide;
@@ -28,6 +31,15 @@ impl Component for TerminalPage {
         let theme = theme.read();
         let selected = theme.color(ColorRole::Active);
         let surface = theme.color(ColorRole::SurfaceTertiary);
+        if let Some(agent) = state
+            .active_tab()
+            .and_then(|tab| tab.panels.leaf(tab.active_panel)?.agent())
+        {
+            return BotTerminalPage {
+                panel_id: agent.panel_id,
+            }
+            .into_element();
+        }
         let active = state.active_tab().and_then(|tab| {
             let panel_id = tab.active_panel;
             tab.panels.handle(panel_id).cloned().map(|handle| Panel {
@@ -41,8 +53,16 @@ impl Component for TerminalPage {
 
         if let (Some(active), Some(tab)) = (active, state.active_tab()) {
             let tab_id = tab.id;
-            let panels = tab.panels.leaves();
-            let can_close = panels.len() > 1;
+            let can_close = tab.panels.leaf_handle().is_none();
+            let panels = tab.panels.leaves().into_iter().filter(|panel| {
+                tab.panels
+                    .leaf(*panel)
+                    .and_then(|leaf| leaf.agent())
+                    .is_none()
+            });
+            let controls = TerminalControls {
+                handle: active.handle.clone(),
+            };
 
             let on_press = move |_| AppAction::SplitPanel(Axis::Horizontal).dispatch(radio);
 
@@ -85,73 +105,67 @@ impl Component for TerminalPage {
                                         .width(Size::auto())
                                         .horizontal()
                                         .spacing(4.)
-                                        .children(panels.into_iter().enumerate().map(
-                                            |(index, panel)| {
-                                                let title = format!("Panel {}", index + 1);
-                                                let icon = tab
-                                                    .panels
-                                                    .handle(panel)
-                                                    .map(ProgramIcon::from_terminal)
-                                                    .unwrap_or_default();
-                                                let menu = move || {
-                                                    let on_press = move |_| {
-                                                        AppAction::ClosePanel { tab_id, panel }
-                                                            .dispatch(radio)
-                                                    };
-
-                                                    Menu::new().child(
-                                                        MenuItem::new()
-                                                            .on_press(on_press)
-                                                            .child("Close panel"),
-                                                    )
-                                                };
+                                        .children(panels.enumerate().map(|(index, panel)| {
+                                            let title = format!("Panel {}", index + 1);
+                                            let icon = tab
+                                                .panels
+                                                .handle(panel)
+                                                .map(ProgramIcon::from_terminal)
+                                                .unwrap_or_default();
+                                            let menu = move || {
                                                 let on_press = move |_| {
-                                                    if let Some(tab) = radio.write().tab_mut(tab_id)
-                                                    {
-                                                        tab.activate_panel(panel);
-                                                    }
+                                                    AppAction::ClosePanel { tab_id, panel }
+                                                        .dispatch(radio)
                                                 };
 
-                                                let button = Button::new()
-                                                    .flat()
-                                                    .width(Size::px(112.))
-                                                    .height(Size::px(42.))
-                                                    .focusable(false)
-                                                    .maybe(panel == tab.active_panel, |el| {
-                                                        el.background(selected)
-                                                    })
-                                                    .on_press(on_press)
-                                                    .maybe(can_close, |el| {
-                                                        let on_secondary_down =
-                                                            move |event: Event<PressEventData>| {
-                                                                event.stop_propagation();
-                                                                ContextMenu::open_from_down(menu());
-                                                            };
+                                                Menu::new().child(
+                                                    MenuItem::new()
+                                                        .on_press(on_press)
+                                                        .child("Close panel"),
+                                                )
+                                            };
+                                            let on_press = move |_| {
+                                                if let Some(tab) = radio.write().tab_mut(tab_id) {
+                                                    tab.activate_panel(panel);
+                                                }
+                                            };
 
-                                                        el.on_secondary_down(on_secondary_down)
-                                                    })
-                                                    .ripple()
-                                                    .child(
-                                                        rect()
-                                                            .horizontal()
-                                                            .cross_align(Alignment::Center)
-                                                            .spacing(6.)
-                                                            .child(icon)
-                                                            .child(
-                                                                label().text(title).max_lines(1),
-                                                            ),
-                                                    );
-                                                let on_long_press =
-                                                    move |_| ContextMenu::open(menu());
+                                            let button = Button::new()
+                                                .flat()
+                                                .width(Size::px(112.))
+                                                .height(Size::px(42.))
+                                                .focusable(false)
+                                                .maybe(panel == tab.active_panel, |el| {
+                                                    el.background(selected)
+                                                })
+                                                .on_press(on_press)
+                                                .maybe(can_close, |el| {
+                                                    let on_secondary_down =
+                                                        move |event: Event<PressEventData>| {
+                                                            event.stop_propagation();
+                                                            ContextMenu::open_from_down(menu());
+                                                        };
 
-                                                LongPress::new(on_long_press)
-                                                    .key(panel.0)
-                                                    .enabled(can_close)
-                                                    .width(Size::px(112.))
-                                                    .height(Size::px(42.))
-                                                    .child(button)
-                                            },
-                                        )),
+                                                    el.on_secondary_down(on_secondary_down)
+                                                })
+                                                .ripple()
+                                                .child(
+                                                    rect()
+                                                        .horizontal()
+                                                        .cross_align(Alignment::Center)
+                                                        .spacing(6.)
+                                                        .child(icon)
+                                                        .child(label().text(title).max_lines(1)),
+                                                );
+                                            let on_long_press = move |_| ContextMenu::open(menu());
+
+                                            LongPress::new(on_long_press)
+                                                .key(panel.0)
+                                                .enabled(can_close)
+                                                .width(Size::px(112.))
+                                                .height(Size::px(42.))
+                                                .child(button)
+                                        })),
                                 ),
                         )
                         .child(
@@ -164,7 +178,7 @@ impl Component for TerminalPage {
                                 .child(action_content(lucide::plus(), "Split")),
                         ),
                 )
-                .footer(TerminalControls)
+                .footer(controls)
                 .into_element();
         }
 

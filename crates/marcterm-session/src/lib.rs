@@ -50,6 +50,7 @@ pub struct SessionInfo {
     pub rows: u16,
     pub columns: u16,
     pub controller_attached: bool,
+    pub root_is_shell: bool,
     pub exited: bool,
     pub exit_code: Option<u32>,
     pub first_sequence: u64,
@@ -270,6 +271,7 @@ impl Session {
                 None => CommandBuilder::new_default_prog(),
             },
         };
+        command.env_remove("MARCTERM_CHECKOUT_SOCKET");
         for (name, value) in environment {
             command.env(name, value);
         }
@@ -458,6 +460,7 @@ impl Session {
             rows: history.rows,
             columns: history.columns,
             controller_attached,
+            root_is_shell: self.root_is_shell,
             exited: history.exit.code().is_some(),
             exit_code: history.exit.code(),
             first_sequence: history

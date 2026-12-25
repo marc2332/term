@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use freya::icons::lucide;
@@ -8,9 +8,11 @@ use freya::radio::*;
 use freya::router::RouterContext;
 use freya_gestures::LongPress;
 use freya_page::Page;
-use marcterm_ui::WorkspaceRow;
+use marcterm_protocol::{AgentCatalog, AgentIcon, AgentPanel};
 use marcterm_ui::remote::ClientContext;
 use marcterm_ui::state::{AppAction, AppChannel, AppState, ProjectId, Tab, TabId, WorktreeEntry};
+use marcterm_ui::workspace::current_backend;
+use marcterm_ui::{BotIcon, WorkspaceRow};
 
 use crate::shell::{
     action_content, navigation_bar::NavDestination, routes::Route, top_bar::TopBar,
@@ -23,7 +25,19 @@ impl Component for SessionTree {
     fn render(&self) -> impl IntoElement {
         let client = use_hook(ClientContext::get);
         let radio = use_radio(AppChannel::Tabs);
-        let rows = use_memo(move || SessionRow::list(&radio.read()));
+        let backend = use_hook(current_backend);
+        let mut catalog = use_state(|| None::<AgentCatalog>);
+        use_future(move || {
+            let backend = backend.clone();
+            async move {
+                if let Some(backend) = backend
+                    && let Ok(profiles) = backend.connection.agent_catalog().await
+                {
+                    catalog.set_if_modified(Some(profiles));
+                }
+            }
+        });
+        let rows = use_memo(move || SessionRow::list(&radio.read(), catalog.read().as_ref()));
 
         let on_session_menu = move |_| {
             let on_press = move |_| {
@@ -100,19 +114,35 @@ impl Component for SessionTree {
 
 #[derive(Clone, PartialEq)]
 enum SessionRow {
+    Bots,
+    BotGroup {
+        id: TabId,
+        name: String,
+        icon: Option<AgentIcon>,
+    },
+    BotPanel {
+        id: TabId,
+        title: String,
+        icon: Option<AgentIcon>,
+    },
     Projects,
     Terminals,
     Message(&'static str),
     Project(ProjectId),
     Worktree(ProjectId, WorktreeEntry),
-    Tab { id: TabId, indented: bool },
+    Tab {
+        id: TabId,
+        indented: bool,
+    },
 }
 
 impl SessionRow {
     const HEIGHT: f32 = 52.;
 
-    fn list(state: &AppState) -> Vec<Self> {
-        let mut rows = vec![Self::Projects];
+    fn list(state: &AppState, catalog: Option<&AgentCatalog>) -> Vec<Self> {
+        let mut rows = Vec::new();
+        Self::append_standalone_bots(&mut rows, state, catalog);
+        rows.push(Self::Projects);
         if state.projects.is_empty() {
             rows.push(Self::Message("No projects in this session."));
         }
@@ -125,11 +155,17 @@ impl SessionRow {
 
             let entries = state.worktree_entries(project);
             let worktree_tabs: HashSet<_> = entries.iter().filter_map(|entry| entry.tab).collect();
-            rows.extend(
-                entries
-                    .into_iter()
-                    .map(|entry| Self::Worktree(project.id, entry)),
-            );
+            for entry in entries {
+                let tab = entry.tab.and_then(|id| state.tab(id));
+                rows.push(Self::Worktree(project.id, entry));
+                if let Some(tab) = tab {
+                    tab.panels.visit_leaves(&mut |leaf, _, _| {
+                        if let Some(agent) = leaf.agent() {
+                            rows.push(Self::bot_panel(agent, catalog));
+                        }
+                    });
+                }
+            }
             rows.extend(state.tabs.iter().filter_map(|tab| {
                 (tab.project == Some(project.id) && !worktree_tabs.contains(&tab.id)).then_some(
                     Self::Tab {
@@ -143,12 +179,12 @@ impl SessionRow {
         rows.push(Self::Terminals);
         let loose_start = rows.len();
         rows.extend(state.tabs.iter().filter_map(|tab| {
-            tab.project
-                .is_none_or(|id| state.project(id).is_none())
-                .then_some(Self::Tab {
-                    id: tab.id,
-                    indented: false,
-                })
+            (tab.project.is_none_or(|id| state.project(id).is_none())
+                && tab.panels.agent().is_none())
+            .then_some(Self::Tab {
+                id: tab.id,
+                indented: false,
+            })
         }));
         if rows.len() == loose_start {
             rows.push(Self::Message(if state.tabs.is_empty() {
@@ -159,11 +195,73 @@ impl SessionRow {
         }
         rows
     }
+
+    fn bot_panel(agent: &AgentPanel, catalog: Option<&AgentCatalog>) -> Self {
+        let icon = catalog
+            .and_then(|catalog| catalog.profile(agent.profile.id))
+            .map_or(agent.profile.icon, |profile| profile.icon);
+        Self::BotPanel {
+            id: agent.panel_id,
+            title: agent.display_title().to_owned(),
+            icon,
+        }
+    }
+
+    fn bot_row(title: &str, icon: Option<AgentIcon>) -> WorkspaceRow {
+        WorkspaceRow::new(
+            title,
+            rect().maybe_child(icon.map(|icon| {
+                BotIcon(icon)
+                    .svg()
+                    .width(Size::px(18.))
+                    .height(Size::px(18.))
+            })),
+        )
+    }
+
+    fn append_standalone_bots(
+        rows: &mut Vec<Self>,
+        state: &AppState,
+        catalog: Option<&AgentCatalog>,
+    ) {
+        let mut indices = HashMap::new();
+        let mut groups = Vec::<(_, Vec<Self>)>::new();
+        for tab in state.tabs.iter().filter(|tab| tab.project.is_none()) {
+            let Some(agent) = tab.panels.agent() else {
+                continue;
+            };
+            let index = *indices.entry(agent.profile.id).or_insert_with(|| {
+                let index = groups.len();
+                let profile = catalog
+                    .and_then(|catalog| catalog.profile(agent.profile.id))
+                    .unwrap_or(&agent.profile);
+                groups.push((profile, Vec::new()));
+                index
+            });
+            groups[index].1.push(Self::bot_panel(agent, catalog));
+        }
+        if groups.is_empty() {
+            return;
+        }
+
+        rows.push(Self::Bots);
+        for (profile, panels) in groups {
+            rows.push(Self::BotGroup {
+                id: profile.id,
+                name: profile.name.clone(),
+                icon: profile.icon,
+            });
+            rows.extend(panels);
+        }
+    }
 }
 
 impl Component for SessionRow {
     fn render_key(&self) -> DiffKey {
         match self {
+            Self::Bots => DiffKey::from(&"bots"),
+            Self::BotGroup { id, .. } => DiffKey::from(&("bot-group", id)),
+            Self::BotPanel { id, .. } => DiffKey::from(&("bot-panel", id)),
             Self::Projects => DiffKey::from(&"projects"),
             Self::Terminals => DiffKey::from(&"terminals"),
             Self::Message(text) => DiffKey::from(&("message", text)),
@@ -184,13 +282,52 @@ impl Component for SessionRow {
         let secondary = theme.color(ColorRole::TextSecondary);
         let caption = |text| label().text(text).caption().color(secondary);
         let indented = matches!(self, Self::Worktree(..) | Self::Tab { indented: true, .. });
-        let padding = if matches!(self, Self::Worktree(..) | Self::Tab { .. }) {
+        let padding = if matches!(self, Self::BotPanel { .. }) {
+            (0., 12., 2., 52.)
+        } else if matches!(self, Self::BotGroup { .. }) {
+            (4., 12., 4., 32.)
+        } else if matches!(self, Self::Worktree(..) | Self::Tab { .. }) {
             (0., 12., 2., if indented { 32. } else { 12. })
         } else {
             (4., 12., 4., 12.)
         };
 
         let content = match self {
+            Self::Bots => Some(caption("Bots").into_element()),
+            Self::BotGroup { name, icon, .. } => Some(Self::bot_row(name, *icon).into_element()),
+            Self::BotPanel { id, title, icon } => {
+                let id = *id;
+                let selected = state.agent_panel(id).is_some_and(|(tab, panel)| {
+                    active == Some(tab.id) && tab.active_panel == panel
+                });
+                let on_press = move |_| {
+                    let mut state = radio.write();
+                    let Some((tab_id, panel)) =
+                        state.agent_panel(id).map(|(tab, panel)| (tab.id, panel))
+                    else {
+                        return;
+                    };
+                    state.switch_to_tab(tab_id);
+                    if let Some(tab) = state.tab_mut(tab_id) {
+                        tab.activate_panel(panel);
+                    }
+                    drop(state);
+                    RouterContext::get().push(Route::BotPanel { panel_id: id });
+                };
+
+                Some(
+                    Button::new()
+                        .flat()
+                        .expanded()
+                        .maybe(selected, |button| {
+                            button.background(theme.color(ColorRole::Active))
+                        })
+                        .on_press(on_press)
+                        .ripple()
+                        .child(Self::bot_row(title, *icon))
+                        .into_element(),
+                )
+            }
             Self::Projects => {
                 let on_press = |_| RouterContext::get().push(Route::AddProject);
 

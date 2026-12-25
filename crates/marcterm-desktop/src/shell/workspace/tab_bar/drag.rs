@@ -4,6 +4,7 @@ use freya::animation::*;
 use freya::icons::lucide;
 use freya::prelude::*;
 
+use crate::shell::workspace::tab_bar::bots::BotRow;
 use crate::shell::workspace::tab_bar::branches::BranchRow;
 use crate::shell::workspace::tab_bar::groups::{GroupRow, GroupTarget};
 use crate::shell::workspace::tab_bar::tabs::TabButton;
@@ -23,41 +24,41 @@ pub(crate) enum DragPayload {
 
 #[derive(PartialEq, Clone)]
 pub(crate) enum SidebarItem {
+    Bot(BotRow),
     Header(ProjectHeader),
     Group(GroupRow),
     Worktree(WorktreeRow),
     Branch(BranchRow),
     WorktreeFilter(WorktreeFilterRow),
     Tab(TabButton),
-    Divider,
+    Divider(&'static str),
     LooseDrop,
 }
 
 impl SidebarItem {
+    pub(super) const GAP: f32 = 4.;
+
     pub(super) fn row_key(&self) -> DiffKey {
         match self {
+            Self::Bot(row) => row.render_key(),
             Self::Header(row) => DiffKey::from(&("project", row.id)),
             Self::Group(row) => row.render_key(),
-            Self::Worktree(row) => DiffKey::from(&(
-                "worktree",
-                row.project_id,
-                &row.worktree.path,
-                row.tab.as_ref().map(|tab| tab.id),
-            )),
+            Self::Worktree(row) => DiffKey::from(&("worktree", row.project_id, &row.worktree.path)),
             Self::Branch(row) => row.render_key(),
             Self::WorktreeFilter(row) => row.render_key(),
             Self::Tab(row) => DiffKey::from(&("tab", row.tab_id)),
-            Self::Divider => DiffKey::from(&"divider"),
+            Self::Divider(section) => DiffKey::from(&("divider", section)),
             Self::LooseDrop => DiffKey::from(&"loose-drop"),
         }
     }
 
     /// Item height plus the 4px gap below it.
-    pub(crate) fn size(&self) -> f32 {
+    pub(crate) fn size(&self, scale: f32) -> f32 {
         let height = match self {
+            SidebarItem::Bot(row) => row.height(scale),
             SidebarItem::Header(_) => 28.,
             SidebarItem::Group(_) => 28.,
-            SidebarItem::Worktree(row) => row.desktop_height(),
+            SidebarItem::Worktree(row) => row.height,
             SidebarItem::Branch(_) => 28.,
             SidebarItem::WorktreeFilter(_) => 34.,
             SidebarItem::Tab(tab) => {
@@ -67,14 +68,34 @@ impl SidebarItem {
                     31.
                 }
             }
-            SidebarItem::Divider => 1.,
+            SidebarItem::Divider(_) => 1.,
             SidebarItem::LooseDrop => 24.,
         };
-        height + 4.
+        height + Self::GAP
     }
 
     pub(crate) fn element(&self, mut radio: AppRadio) -> Element {
         match self {
+            SidebarItem::Bot(
+                row @ BotRow::Panel {
+                    panel_id,
+                    tab,
+                    parent_index,
+                    panel_index,
+                    title,
+                    ..
+                },
+            ) => animated_portal(("bot-panel", *panel_id))
+                .key(("bot-panel", panel_id))
+                .expanded()
+                .animation_dependency((tab, parent_index, panel_index))
+                .child(
+                    TooltipContainer::new(Tooltip::new_text(title.clone()))
+                        .position(AttachedPosition::Right)
+                        .child(row.clone()),
+                )
+                .into_element(),
+            SidebarItem::Bot(row) => row.clone().into_element(),
             SidebarItem::Header(header) => {
                 let group_id = header.id;
                 let zone = DragZone::new(DragPayload::Project(group_id))
@@ -185,7 +206,7 @@ impl SidebarItem {
             SidebarItem::Branch(row) => row.clone().into_element(),
             SidebarItem::WorktreeFilter(row) => row.clone().into_element(),
             SidebarItem::Tab(tab) => draggable_tab(radio, tab.clone()),
-            SidebarItem::Divider => Self::divider().into_element(),
+            SidebarItem::Divider(_) => Self::divider().into_element(),
             SidebarItem::LooseDrop => {
                 let on_drop = move |payload: DragPayload| {
                     if let DragPayload::Tab(dragged_id) = payload {

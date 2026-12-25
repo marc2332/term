@@ -17,7 +17,7 @@ async fn incompatible_server_is_rejected_before_login() {
     let application = Router::new()
         .route(
             "/api/identity",
-            get(|| async { Json(json!({"server_id": "old-server", "protocol_version": 1})) }),
+            get(|| async { Json(json!({"server_id": "old-server", "protocol_version": 3})) }),
         )
         .route(
             "/api/login",

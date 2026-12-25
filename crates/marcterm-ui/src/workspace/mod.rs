@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use freya::prelude::*;
 use freya::terminal::*;
-use marcterm_client::{Connection, StreamCommand};
+use marcterm_client::{Connection, RequestError, StreamCommand, WorkspaceResponse};
+use marcterm_protocol::{LaunchAgentRequest, TabId};
 use serde_json::{Map, Value};
 
 use crate::config::Config;
@@ -71,6 +72,8 @@ pub struct WorkspaceBackend {
     pub(crate) workspace: State<Option<WorkspaceClient>>,
     /// Explicit split requests waiting for their new PTY session IDs.
     pub(crate) pending_splits: State<HashMap<TerminalId, PendingSplit>>,
+    pub(crate) local_agent_launches: RefCell<HashSet<TabId>>,
+    pub agent_shell_fallbacks: State<HashSet<TerminalId>>,
     /// Server session ID and working directory associated with each UI terminal.
     metadata: RefCell<HashMap<TerminalId, (String, PathBuf)>>,
     /// Event-pump task handles indexed by UI terminal for explicit cleanup.
@@ -113,10 +116,41 @@ impl WorkspaceBackend {
             maintenance_task: RefCell::new(None),
             workspace: State::create_global(None),
             pending_splits: State::create_global(HashMap::new()),
+            local_agent_launches: RefCell::default(),
+            agent_shell_fallbacks: State::create_global(HashSet::new()),
             metadata: RefCell::new(HashMap::new()),
             pumps: RefCell::new(HashMap::new()),
             commands: RefCell::new(HashMap::new()),
         })
+    }
+
+    pub async fn launch_agent(&self, request: &LaunchAgentRequest) -> Result<(), RequestError> {
+        let control = self.connection.control().await;
+        let changes = control.subscribe();
+        let epoch = changes.borrow().epoch;
+        self.local_agent_launches
+            .borrow_mut()
+            .insert(request.panel_id);
+        match self.connection.launch_agent(request).await {
+            Ok(document) => {
+                let current = changes.borrow();
+                if current.connected && current.epoch == epoch {
+                    self.dispatch(AppAction::WorkspaceUpdated(WorkspaceResponse {
+                        epoch,
+                        document,
+                    }));
+                }
+                Ok(())
+            }
+            Err(error) => {
+                if !error.is_ambiguous_agent_launch() {
+                    self.local_agent_launches
+                        .borrow_mut()
+                        .remove(&request.panel_id);
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Dispatches an action in window scope so component unmounts do not cancel it.
@@ -234,6 +268,10 @@ impl WorkspaceBackend {
         let mut pending = self.pending_splits;
         pending.write().remove(&id);
         self.activity.borrow_mut().remove(&id);
+        let mut fallbacks = self.agent_shell_fallbacks;
+        if fallbacks.peek().contains(&id) {
+            fallbacks.write().remove(&id);
+        }
     }
 
     /// Requests termination of the terminal's server PTY and records any failure.

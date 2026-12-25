@@ -1,4 +1,6 @@
+mod bot_profiles;
 mod panel;
+mod panel_chooser;
 mod shortcuts;
 mod tab_bar;
 mod tab_content;
@@ -9,11 +11,13 @@ use freya::radio::*;
 use freya::router::{Outlet, RouterContext};
 use marcterm_ui::ModalHost;
 use marcterm_ui::remote::ClientContext;
-use marcterm_ui::state::{AppAction, AppChannel, Axis, Modal};
+use marcterm_ui::state::{AppAction, AppChannel, AppStation, Axis, Modal};
 use marcterm_ui::workspace::ServerWorkspace;
 
 use crate::shell::workspace::{
+    bot_profiles::{BotEditorHost, BotUi},
     panel::AltHeld,
+    panel_chooser::SplitChooser,
     shortcuts::Shortcut,
     tab_bar::TabBar,
     tab_content::ExpandedPanel,
@@ -78,9 +82,16 @@ impl Component for DesktopWorkspace {
         });
         let expanded_panel = ExpandedPanel(use_state(|| None));
         use_provide_context(move || expanded_panel);
+        let chooser = SplitChooser(use_state(|| None));
+        use_provide_context(move || chooser);
+        let bots = BotUi::use_provider();
 
         let mut radio = use_radio(AppChannel::Tabs);
+        let station: AppStation = use_radio_station();
         let router = use_hook(RouterContext::get);
+        use_side_effect(move || bots.sync(radio.read().backend.clone()));
+        use_side_effect(move || chooser.reconcile(radio));
+        use_side_effect(move || bots.reconcile(radio));
         let mut previous_route = None;
         use_side_effect(move || {
             let route = router.current::<Route>();
@@ -117,18 +128,20 @@ impl Component for DesktopWorkspace {
         let mut ctrl_held = use_state(|| false);
         use_provide_context(move || CtrlHeld(ctrl_held));
         let window_focused = use_hook(|| Platform::get().current_window().is_app_focused);
+        let mut was_focused = *window_focused.peek();
         use_side_effect(move || {
-            if !*window_focused.read() {
+            let focused = *window_focused.read();
+            if !focused {
                 ctrl_held.set_if_modified(false);
+            } else if !was_focused {
+                bots.acknowledge_stopped(&station.peek());
             }
+            was_focused = focused;
         });
 
         let (show_welcome, notice) = {
             let state = radio.read();
-            (
-                !state.workspace_open || (state.tabs.is_empty() && state.projects.is_empty()),
-                state.notice.clone(),
-            )
+            (!state.workspace_open, state.notice.clone())
         };
 
         let on_global_key_down = move |e: Event<KeyboardEventData>| match e.key {
@@ -172,15 +185,33 @@ impl Component for DesktopWorkspace {
                         router.push(Route::WorkspaceTab { tab_id });
                     }
                 }
-                Shortcut::SplitVertical => expanded_panel.split(radio, Axis::Vertical),
-                Shortcut::SplitHorizontal => expanded_panel.split(radio, Axis::Horizontal),
-                Shortcut::ClosePanel => {
-                    let panel = radio
-                        .read()
+                Shortcut::SplitVertical | Shortcut::SplitHorizontal => {
+                    let target = station
+                        .peek()
                         .active_tab()
                         .map(|tab| (tab.id, tab.active_panel));
-                    if let Some((tab_id, panel)) = panel {
-                        radio.async_apply(AppAction::ClosePanel { tab_id, panel });
+                    if let Some((tab, panel)) = target {
+                        let axis = if shortcut == Shortcut::SplitHorizontal {
+                            Axis::Horizontal
+                        } else {
+                            Axis::Vertical
+                        };
+                        chooser.split(radio, station, tab, panel, axis);
+                    }
+                }
+                Shortcut::ClosePanel => {
+                    let action = station.peek().active_tab().map(|tab| {
+                        if tab.worktree.is_none() && tab.panels.agent().is_some() {
+                            AppAction::CloseTab { tab_id: tab.id }
+                        } else {
+                            AppAction::ClosePanel {
+                                tab_id: tab.id,
+                                panel: tab.active_panel,
+                            }
+                        }
+                    });
+                    if let Some(action) = action {
+                        radio.async_apply(action);
                     }
                 }
                 Shortcut::ToggleSidebar => sidebar_collapsed.toggle(),
@@ -216,6 +247,7 @@ impl Component for DesktopWorkspace {
                 rect()
                     .layer(Layer::OverlayLevel(3))
                     .child(ModalHost)
+                    .child(BotEditorHost)
                     .child(SettingsModal {
                         open: settings_open,
                     }),

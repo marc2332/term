@@ -1,5 +1,6 @@
 use freya::prelude::*;
 use freya::router::*;
+use marcterm_ui::state::TabId;
 
 use crate::shell::{
     ClientView,
@@ -8,7 +9,7 @@ use crate::shell::{
         devices::{Devices, NewDeviceEditor, SavedDeviceEditor},
         sessions::Sessions,
         settings::{About, Metrics, Settings},
-        workspace::{AddProject, SessionTree, TerminalPage, WorkspaceView},
+        workspace::{AddProject, BotTerminalPage, SessionTree, TerminalPage, WorkspaceView},
     },
 };
 
@@ -29,6 +30,8 @@ pub(super) enum Route {
             Session,
             #[route("/session/terminal", TerminalPage)]
             Terminal,
+            #[route("/session/bot/:panel_id", BotTerminalPage)]
+            BotPanel { panel_id: TabId },
             #[route("/session/project/add", AddProject)]
             AddProject,
         #[end_layout]
@@ -47,7 +50,7 @@ impl Route {
             Self::Sessions => Some(NavDestination::Sessions),
             Self::AddDevice | Self::EditDevice { .. } => None,
             Self::Session | Self::AddProject => Some(NavDestination::Session),
-            Self::Terminal => None,
+            Self::Terminal | Self::BotPanel { .. } => None,
             Self::Settings | Self::Metrics | Self::About => Some(NavDestination::Settings),
         }
     }
@@ -81,6 +84,9 @@ impl Route {
     }
 
     pub fn workspace(&self) -> bool {
-        matches!(self, Self::Session | Self::Terminal | Self::AddProject)
+        matches!(
+            self,
+            Self::Session | Self::Terminal | Self::BotPanel { .. } | Self::AddProject
+        )
     }
 }
