@@ -4,10 +4,12 @@ use std::rc::Rc;
 use freya::prelude::*;
 use freya::radio::*;
 use marcterm_protocol::{AgentTarget, LaunchAgentRequest};
-use marcterm_ui::state::{AppAction, AppRadio, AppState, AppStation, Axis, TabId};
+use marcterm_ui::state::{
+    AppAction, AppChannel, AppRadio, AppState, AppStation, Axis, BotState, TabId,
+};
 use marcterm_ui::workspace::WorkspaceBackend;
 
-use crate::shell::workspace::bot_profiles::BotUi;
+use crate::shell::workspace::bot_profiles::{BotEditorHost, profile_label};
 use crate::shell::workspace::tab_content::ExpandedPanel;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -265,7 +267,7 @@ impl Component for PanelChooser {
 
     fn render(&self) -> impl IntoElement {
         let chooser = use_hook(SplitChooser::get);
-        let ui = use_hook(BotUi::get);
+        let bots = use_radio(AppChannel::Bots);
         let station = use_radio_station();
         let mut catalog_open = use_state(|| false);
         let mut focused = use_state(|| Choice::Terminal);
@@ -275,7 +277,8 @@ impl Component for PanelChooser {
         let mut scroll = use_scroll_controller(ScrollConfig::default);
         use_side_effect(move || focus_id.request_focus());
 
-        let catalog = ui.catalog.read();
+        let state = bots.read();
+        let catalog = &state.bots.catalog;
         let profiles = catalog.as_ref().and_then(|result| result.as_ref().ok());
         let in_catalog = *catalog_open.read();
         let mut choices = Vec::new();
@@ -312,14 +315,14 @@ impl Component for PanelChooser {
                 catalog_open.set(true);
                 focused.set(Choice::Catalog);
                 scroll.scroll_to(ScrollPosition::Start, Direction::Vertical);
-                ui.refresh();
+                BotState::refresh_catalog(station);
             }
             Choice::Back => {
                 catalog_open.set(false);
                 focused.set(Choice::Catalog);
                 scroll.scroll_to(ScrollPosition::Start, Direction::Vertical);
             }
-            Choice::Add => ui.add(),
+            Choice::Add => BotEditorHost::add(station),
             _ => chooser.choose(station, choice),
         };
         let on_key_down = {
@@ -394,7 +397,7 @@ impl Component for PanelChooser {
                                 Choice::Catalog => button.child(label().text("Choose a bot…")),
                                 Choice::Back => button.child("Back"),
                                 Choice::Add => button.child("Add a bot…"),
-                                Choice::Profile(id) => button.maybe_child(profiles.and_then(|catalog| catalog.profiles.iter().find(|profile| profile.id == id)).map(BotUi::profile_label)),
+                                Choice::Profile(id) => button.maybe_child(profiles.and_then(|catalog| catalog.profiles.iter().find(|profile| profile.id == id)).map(profile_label)),
                             }
                         }))))
                 )

@@ -164,7 +164,7 @@ impl WorkspaceRow {
                     label()
                         .caption()
                         .text(age)
-                        .width(Size::px(24. * scale))
+                        .width(Size::px(19. * scale))
                         .text_align(TextAlign::End)
                         .color(muted)
                 }))

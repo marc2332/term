@@ -48,6 +48,23 @@ impl AgentIcon {
         Self::Claude,
         Self::OpenCode,
     ];
+
+    pub const fn supports_color(self) -> bool {
+        !matches!(self, Self::Pi | Self::Claude | Self::OpenCode)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentIconColor {
+    Blue,
+    Mint,
+    Pink,
+    Gold,
+    Violet,
+    Cyan,
+    Coral,
+    Lime,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -55,12 +72,16 @@ pub struct AgentProfileSummary {
     pub id: TabId,
     pub name: String,
     pub icon: Option<AgentIcon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_color: Option<AgentIconColor>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AgentProfileDraft {
     pub name: String,
     pub icon: Option<AgentIcon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_color: Option<AgentIconColor>,
     pub executable: String,
     pub args: Vec<String>,
 }
@@ -147,6 +168,7 @@ impl AgentProfileDefinition {
             id: self.id,
             name: self.draft.name.clone(),
             icon: self.draft.icon,
+            icon_color: self.draft.icon_color,
         }
     }
 }

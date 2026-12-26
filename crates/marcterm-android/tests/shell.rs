@@ -9,8 +9,8 @@ use freya_testing::prelude::*;
 use marcterm_android::shell::{AndroidEnvironment, AndroidShell, KeyboardControl};
 use marcterm_client::Connection;
 use marcterm_protocol::{
-    AgentIcon, AgentProfileDraft, AgentTarget, LaunchAgentRequest, TabId, UpdateAgentProfile,
-    WorkspaceCommand, WorkspaceLayout, WorkspacePanel, WorkspaceTab,
+    AgentIcon, AgentIconColor, AgentProfileDraft, AgentTarget, LaunchAgentRequest, TabId,
+    UpdateAgentProfile, WorkspaceCommand, WorkspaceLayout, WorkspacePanel, WorkspaceTab,
 };
 use marcterm_secrets::Secrets;
 use marcterm_server::api::{ServerState, router};
@@ -452,6 +452,7 @@ fn workspace_shows_both_worktree_agents() {
                 .create_agent_profile(&AgentProfileDraft {
                     name: name.into(),
                     icon: Some(icon),
+                    icon_color: standalone.then_some(AgentIconColor::Mint),
                     executable: "/bin/sh".into(),
                     args: Vec::new(),
                 })
@@ -483,7 +484,7 @@ fn workspace_shows_both_worktree_agents() {
                 .unwrap();
             bots.push(terminal);
             if standalone {
-                scoped
+                let updated = scoped
                     .update_agent_profile(
                         profile.id,
                         &UpdateAgentProfile {
@@ -496,6 +497,7 @@ fn workspace_shows_both_worktree_agents() {
                     )
                     .await
                     .unwrap();
+                assert_eq!(updated.draft.icon_color, None);
             }
         }
         let path = directory.path().join("devices.json");

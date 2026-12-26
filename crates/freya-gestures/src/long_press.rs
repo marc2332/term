@@ -120,6 +120,14 @@ impl Component for LongPress {
     }
 
     fn render(&self) -> impl IntoElement {
+        let content = rect()
+            .width(self.width.clone())
+            .height(self.height.clone())
+            .children(self.elements.clone());
+        if !cfg!(target_os = "android") {
+            return content;
+        }
+
         let state = use_hook(|| Rc::new(RefCell::new(PressState::default())));
         use_drop({
             let state = state.clone();
@@ -206,10 +214,7 @@ impl Component for LongPress {
 
         let on_touch_cancel = move |_| state.borrow_mut().cancel();
 
-        rect()
-            .width(self.width.clone())
-            .height(self.height.clone())
-            .children(self.elements.clone())
+        content
             .on_pointer_down(on_pointer_down)
             .on_capture_global_pointer_move(on_capture_global_pointer_move)
             .on_capture_global_pointer_up(on_capture_global_pointer_up)

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use axum::http::StatusCode;
 use marcterm_projects::{ProjectRepository, detect_project};
 use marcterm_protocol::{
-    AgentPanel, AgentProfileDefinition, AgentProfileDraft, AgentTarget, LaunchAgentRequest,
-    LayoutDocument, TabId,
+    AgentIcon, AgentPanel, AgentProfileDefinition, AgentProfileDraft, AgentTarget,
+    LaunchAgentRequest, LayoutDocument, TabId,
 };
 use tokio::sync::Mutex;
 
@@ -109,6 +109,9 @@ impl AgentStore {
             return Err(ApiError::bad_request(
                 "Use up to 64 arguments of at most 4096 bytes each and 60 KiB total",
             ));
+        }
+        if !draft.icon.is_some_and(AgentIcon::supports_color) {
+            draft.icon_color = None;
         }
         Ok(draft)
     }

@@ -19,7 +19,6 @@ use freya::radio::*;
 
 use crate::shell::chrome::Titlebar;
 use crate::shell::workspace::WorkspaceViewport;
-use crate::shell::workspace::bot_profiles::BotUi;
 use crate::shell::workspace::tab_bar::actions::bottom_actions;
 use crate::shell::workspace::tab_bar::bots::BotRow;
 use crate::shell::workspace::tab_bar::branches::BranchRow;
@@ -46,7 +45,7 @@ impl Component for TabBar {
         let viewport = use_hook(WorkspaceViewport::get);
         let radio = use_radio(AppChannel::Tabs);
         let mut tick = use_state(|| 0u32);
-        let bots = use_hook(BotUi::get);
+        let bots = use_radio(AppChannel::Bots);
         let theme = use_theme();
 
         // Update age labels every minute.
@@ -199,7 +198,7 @@ impl Component for TabBar {
             }
             items.extend(loose);
             let mut rows = Vec::new();
-            BotRow::append_catalog(&mut rows, &state, bots, sidebar_collapsed);
+            BotRow::append_catalog(&mut rows, &bots.read(), sidebar_collapsed);
             for item in items {
                 let tab = match &item {
                     SidebarItem::Worktree(row) => row
@@ -238,6 +237,7 @@ impl Component for TabBar {
         })
         .length(length)
         .item_size(move |index: usize| sizes[index])
+        .show_scrollbar(false)
         .width(Size::fill())
         .height(Size::flex(1.));
 

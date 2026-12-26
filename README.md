@@ -44,13 +44,17 @@ shell = "bash"
 # directories = ["~/Projects"]
 ```
 
-On desktop, use the plus on the **Bots** heading to add a profile. Use the plus inside a profile row to start a standalone run. Right-click a profile to edit or remove it, or a panel row to close it. The catalog belongs to the connected host and is shared across its workspaces. Any authenticated client can manage it. Enter the executable and its arguments in **Command**, for example `pi-bolt --append-system-prompt "Your name is Builder"`. Unquoted line breaks can separate arguments. Marcterm splits the command without running a shell, then launches it as the server user.
+On desktop, use the plus on the **Bots** heading to add a profile. Use the play button inside a profile row to start a standalone run. Choose **Icon color** to tint a generic icon, or **Default** to keep the theme color. Branded icons keep their original colors. Right-click a profile to edit or remove it, or a panel row to close it. The catalog belongs to the connected host and is shared across its workspaces. Any authenticated client can manage it. Enter the executable and its arguments in **Command**, for example `pi-bolt --append-system-prompt "Your name is Builder"`. Unquoted line breaks can separate arguments. Marcterm splits the command without running a shell, then launches it as the server user.
 
-To enable Pi or Pi-Bolt checkout reports, add the following flag to the bot's command and start a new run. Use the absolute path to the extension on the host running the bot:
+To enable reporting for Pi or Pi-Bolt, add the extension to `~/.pi/agent/settings.json` on the host running the bot. Merge this entry into your existing `extensions` list and adjust the path to your checkout:
 
-```text
-pi-bolt --extension /path/to/marcterm/extensions/pi/marcterm-worktree.ts
+```json
+{
+  "extensions": ["~/Projects/marcterm/trunk/extensions/pi/marcterm-worktree.ts"]
+}
 ```
+
+Start a new bot run or use `/reload` in an existing one. The extension only registers its tools and commands inside Marcterm bot panels.
 
 In Pi, use `/marcterm-worktree /path/to/checkout` after intentionally switching worktrees. The agent can also call `marcterm_report_worktree`. Marcterm validates the checkout and moves the same live terminal automatically. The project's repository must already be open in the workspace. Moving the panel does not change Pi's working directory. This integration is available on Unix hosts.
 

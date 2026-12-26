@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode};
@@ -40,18 +42,17 @@ impl Fixture {
     }
 
     async fn request(&self, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("content-type", "application/json")
-            .header("x-marcterm-session", &self.workspace);
-        if !self.token.is_empty() {
-            request = request.header("authorization", format!("Bearer {}", self.token));
-        }
-        let response = router(self.state.clone())
-            .oneshot(request.body(Body::from(body.to_string())).unwrap())
-            .await
-            .unwrap();
+        self.request_in(&self.workspace, method, path, body).await
+    }
+
+    async fn request_in(
+        &self,
+        workspace: &str,
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let response = self.response(workspace, method, path, body).await;
         let status = response.status();
         let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         (
@@ -62,6 +63,27 @@ impl Fixture {
                 serde_json::from_slice(&bytes).unwrap()
             },
         )
+    }
+
+    async fn response(
+        &self,
+        workspace: &str,
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> axum::response::Response {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("x-marcterm-session", workspace);
+        if !self.token.is_empty() {
+            request = request.header("authorization", format!("Bearer {}", self.token));
+        }
+        router(self.state.clone())
+            .oneshot(request.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap()
     }
 }
 
@@ -125,6 +147,174 @@ async fn agent_launch_standalone_is_private_and_deduplicated() {
 }
 
 #[tokio::test]
+async fn discarded_launch_response_is_recoverable_without_a_second_pty() {
+    let fixture = Fixture::new().await;
+    let (status, profile) = fixture
+        .request(
+            Method::POST,
+            "/api/agent-profiles",
+            json!({"name": "Reviewer", "executable": "/bin/sh", "args": []}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let panel_id = TabId::new();
+    let launch = json!({"target": {"type": "standalone"}, "panel_id": panel_id, "profile_id": profile["id"]});
+    drop(
+        fixture
+            .response(
+                &fixture.workspace,
+                Method::POST,
+                "/api/sessions/agents",
+                launch.clone(),
+            )
+            .await,
+    );
+    assert_eq!(
+        fixture
+            .request(Method::POST, "/api/sessions/agents", launch)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let (status, layout) = fixture
+        .request(Method::GET, "/api/workspace/layout", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let tabs = layout["snapshot"]["loose_tabs"].as_array().unwrap();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(
+        tabs[0]["layout"]["Leaf"]["agent"]["panel_id"],
+        json!(panel_id)
+    );
+    assert_eq!(fixture.state.sessions.lock().await.len(), 1);
+    fixture.state.shutdown().await;
+}
+
+fn git(directory: &Path, arguments: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(directory)
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+async fn stale_source_and_cross_workspace_archive_do_not_misplace_bot() {
+    let fixture = Fixture::new().await;
+    let root = fixture.directory.path().join("project");
+    let checkout = fixture.directory.path().join("checkout");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "Initial commit",
+        ],
+    );
+    git(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            checkout.to_str().unwrap(),
+        ],
+    );
+
+    let (status, profile) = fixture
+        .request(
+            Method::POST,
+            "/api/agent-profiles",
+            json!({"name": "Reviewer", "executable": "/bin/sh", "args": []}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, shell) = fixture
+        .request(Method::POST, "/api/sessions", json!({"cwd": checkout}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let snapshot = json!({"revision": 1, "snapshot": {
+        "projects": [{"root": root, "tabs": [{"id": TabId::new(), "worktree": checkout,
+            "layout": {"Leaf": {"cwd": checkout, "session_id": shell["id"]}}, "active_leaf": 0}]}],
+        "loose_tabs": [], "active_tab": 0
+    }});
+    let (status, saved) = fixture
+        .request(Method::PUT, "/api/workspace/layout", snapshot)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    let panel_id = TabId::new();
+    let launch = |target_session_id| {
+        json!({"target": {"type": "worktree_split", "project": root, "worktree": checkout,
+        "target_session_id": target_session_id, "vertical": false}, "panel_id": panel_id, "profile_id": profile["id"]})
+    };
+    let (status, error) = fixture
+        .request(
+            Method::POST,
+            "/api/sessions/agents",
+            launch("closed-source"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error.to_string().contains("Source panel is no longer open"));
+    assert_eq!(fixture.state.sessions.lock().await.len(), 1);
+    assert_eq!(
+        fixture
+            .request(Method::GET, "/api/workspace/layout", Value::Null)
+            .await
+            .1,
+        saved
+    );
+
+    let other = fixture
+        .state
+        .create_workspace_session("Archive workspace")
+        .await
+        .unwrap();
+    let (launched, archived) = tokio::join!(
+        fixture.request(
+            Method::POST,
+            "/api/sessions/agents",
+            launch(shell["id"].as_str().unwrap())
+        ),
+        fixture.request_in(
+            &other.id,
+            Method::POST,
+            "/api/projects/archive",
+            json!({"main": root, "worktrees": [checkout], "force": true})
+        ),
+    );
+    match (launched.0, archived.0) {
+        (StatusCode::CREATED, StatusCode::CONFLICT) => {
+            assert!(checkout.is_dir());
+            assert!(launched.1.to_string().contains(&panel_id.to_string()));
+            assert_eq!(fixture.state.sessions.lock().await.len(), 2);
+        }
+        (StatusCode::BAD_REQUEST, StatusCode::OK) => {
+            assert!(!checkout.exists());
+            assert_eq!(fixture.state.sessions.lock().await.len(), 1);
+        }
+        _ => panic!("Invalid launch/archive outcome: {launched:?}, {archived:?}"),
+    }
+    fixture.state.shutdown().await;
+}
+
+#[tokio::test]
 async fn agent_profiles_require_authentication_but_no_host_opt_in() {
     let mut fixture = Fixture::new().await;
     let draft = json!({"name": "Reviewer", "executable": "/bin/sh", "args": []});
@@ -138,6 +328,10 @@ async fn agent_profiles_require_authentication_but_no_host_opt_in() {
     })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated["name"], "Builder");
+    let (status, _) = fixture.request(Method::PUT, &path, json!({
+        "revision": definition["revision"], "name": "Stale editor", "executable": "/bin/sh", "args": []
+    })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
     let remove_path = format!("{path}?revision={}", updated["revision"]);
 
     let token = std::mem::take(&mut fixture.token);

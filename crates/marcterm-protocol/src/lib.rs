@@ -6,8 +6,8 @@ mod control;
 mod tab_id;
 mod workspace;
 pub use agents::{
-    AgentActivity, AgentCatalog, AgentIcon, AgentPanel, AgentProfileDefinition, AgentProfileDraft,
-    AgentProfileSummary, AgentTarget, LaunchAgentRequest, UpdateAgentProfile,
+    AgentActivity, AgentCatalog, AgentIcon, AgentIconColor, AgentPanel, AgentProfileDefinition,
+    AgentProfileDraft, AgentProfileSummary, AgentTarget, LaunchAgentRequest, UpdateAgentProfile,
 };
 pub use tab_id::TabId;
 pub use workspace::{
@@ -25,7 +25,7 @@ pub use codec::{ConnectionEvent, DecodeError, EncodedFrame, ServerMessage};
 pub use event::{SharedTerminalEvent, TerminalEvent};
 use serde::{Deserialize, Serialize};
 
-pub const API_PROTOCOL_VERSION: u64 = 4;
+pub const API_PROTOCOL_VERSION: u64 = 5;
 pub const BINARY_PROTOCOL: &str = "marcterm.binary.v1";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

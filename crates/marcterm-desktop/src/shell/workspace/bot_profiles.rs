@@ -1,240 +1,113 @@
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
-
 use freya::prelude::*;
+use freya::radio::{use_radio, use_radio_station};
 use marcterm_protocol::{
-    AgentActivity, AgentCatalog, AgentIcon, AgentProfileDefinition, AgentProfileDraft,
-    AgentProfileSummary, AgentTarget, LaunchAgentRequest, UpdateAgentProfile,
+    AgentIcon, AgentIconColor, AgentProfileDraft, AgentProfileSummary, UpdateAgentProfile,
 };
 use marcterm_ui::BotIcon;
 use marcterm_ui::remote::ClientContext;
-use marcterm_ui::state::{AppRadio, AppState, TabId};
-use marcterm_ui::workspace::WorkspaceBackend;
+use marcterm_ui::state::{AppChannel, AppStation, BotEditorRequest, BotState, TabId};
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) struct BotUi {
-    pub catalog: State<Option<Result<AgentCatalog, String>>>,
-    pub expanded: State<bool>,
-    pub runs: State<HashMap<TabId, BotRun>>,
-    pub acknowledged_stops: State<HashSet<TabId>>,
-    backend: State<Option<Rc<WorkspaceBackend>>>,
-    generation: State<u64>,
-    editor: State<Option<EditorRequest>>,
+pub(super) const PROFILE_ICON_SIZE: f32 = 15.;
+
+pub(super) fn profile_icon(icon: BotIcon) -> SvgViewer {
+    icon.svg()
+        .width(Size::px(PROFILE_ICON_SIZE))
+        .height(Size::px(PROFILE_ICON_SIZE))
 }
 
-#[derive(Clone, PartialEq)]
-pub(super) enum BotRun {
-    Pending(TabId),
-    Unknown(TabId),
-    Failed(String),
-}
-
-impl BotRun {
-    pub fn panel(&self) -> Option<TabId> {
-        match self {
-            Self::Pending(panel) | Self::Unknown(panel) => Some(*panel),
-            Self::Failed(_) => None,
-        }
-    }
-
-    pub fn status_message(&self) -> Option<&str> {
-        match self {
-            Self::Pending(_) => None,
-            Self::Unknown(_) => Some("Launch outcome unknown"),
-            Self::Failed(error) => Some(error),
-        }
-    }
-}
-
-#[derive(Clone, PartialEq)]
-struct EditorRequest {
-    key: TabId,
-    definition: Option<AgentProfileDefinition>,
-    remove: bool,
-}
-
-impl BotUi {
-    pub fn use_provider() -> Self {
-        let ui = Self {
-            catalog: use_state(|| None),
-            expanded: use_state(|| true),
-            runs: use_state(HashMap::new),
-            acknowledged_stops: use_state(HashSet::new),
-            backend: use_state(|| None),
-            generation: use_state(|| 0),
-            editor: use_state(|| None),
-        };
-        use_provide_context(move || ui);
-        ui
-    }
-
-    pub fn get() -> Self {
-        consume_context()
-    }
-
-    pub fn sync(mut self, backend: Option<Rc<WorkspaceBackend>>) {
-        if *self.backend.peek() == backend {
-            return;
-        }
-        self.backend.set(backend);
-        self.catalog.set(None);
-        self.editor.set(None);
-        self.runs.write().clear();
-        self.acknowledged_stops.write().clear();
-        self.refresh();
-    }
-
-    pub fn acknowledge_stopped(mut self, state: &AppState) {
-        let mut notifications = HashSet::new();
-        for tab in &state.tabs {
-            tab.panels.visit_leaves(&mut |leaf, _, _| {
-                if let Some(AgentActivity::Stopped(id)) =
-                    leaf.agent().and_then(|agent| agent.activity)
-                {
-                    notifications.insert(id);
-                }
-            });
-        }
-        self.acknowledged_stops.set_if_modified(notifications);
-    }
-
-    pub fn refresh(mut self) {
-        let generation = self.generation.peek().wrapping_add(1);
-        self.generation.set(generation);
-        let Some(backend) = self.backend.peek().clone() else {
-            return;
-        };
-        spawn_in_window(async move {
-            let result = backend
-                .connection
-                .agent_catalog()
-                .await
-                .map_err(String::from);
-            if *self.generation.peek() == generation {
-                self.catalog.set_if_modified(Some(result));
-            }
-        });
-    }
-
-    pub fn add(mut self) {
-        self.editor.set(Some(EditorRequest {
-            key: TabId::new(),
-            definition: None,
-            remove: false,
-        }));
-    }
-
-    pub fn edit(mut self, mut radio: AppRadio, profile: TabId, remove: bool) {
-        let Some(backend) = self.backend.peek().clone() else {
-            return;
-        };
-        spawn_in_window(async move {
-            let result = backend.connection.agent_profile(profile).await;
-            if self.backend.peek().as_ref() != Some(&backend) {
-                return;
-            }
-            match result {
-                Ok(definition) => self.editor.set(Some(EditorRequest {
-                    key: TabId::new(),
-                    definition: Some(definition),
-                    remove,
-                })),
-                Err(error) => radio.write().notice = Some(error.to_string()),
-            }
-        });
-    }
-
-    pub fn start(mut self, profile: TabId) {
-        if self
-            .runs
-            .peek()
-            .get(&profile)
-            .is_some_and(|run| run.panel().is_some())
-        {
-            return;
-        }
-        let Some(backend) = self.backend.peek().clone() else {
-            return;
-        };
-        let panel_id = TabId::new();
-        self.runs.write().insert(profile, BotRun::Pending(panel_id));
-        spawn_in_window(async move {
-            let result = backend
-                .launch_agent(&LaunchAgentRequest {
-                    target: AgentTarget::Standalone,
-                    panel_id,
-                    profile_id: profile,
-                })
-                .await;
-            if self.backend.peek().as_ref() != Some(&backend)
-                || self.runs.peek().get(&profile).and_then(BotRun::panel) != Some(panel_id)
-            {
-                return;
-            }
-            let state = match result {
-                Ok(()) => return,
-                Err(error) if error.is_ambiguous_agent_launch() => BotRun::Unknown(panel_id),
-                Err(error) => BotRun::Failed(error.to_string()),
-            };
-            self.runs.write().insert(profile, state);
-        });
-    }
-
-    pub fn reconcile(mut self, mut radio: AppRadio) {
-        let state = radio.read();
-        let runs = self.runs.read();
-        let completed: Vec<_> = runs
-            .iter()
-            .filter_map(|(profile, run)| {
-                let panel = run.panel()?;
-                state.tab(panel).map(|_| (*profile, panel))
-            })
-            .collect();
-        drop(runs);
-        drop(state);
-        if completed.is_empty() {
-            return;
-        }
-        for (profile, panel) in completed {
-            self.runs.write().remove(&profile);
-            radio.write().switch_to_tab(panel);
-        }
-    }
-
-    pub const ICON_SIZE: f32 = 15.;
-
-    pub fn icon(icon: AgentIcon) -> SvgViewer {
-        BotIcon(icon)
-            .svg()
-            .width(Size::px(Self::ICON_SIZE))
-            .height(Size::px(Self::ICON_SIZE))
-    }
-
-    pub fn profile_label(profile: &AgentProfileSummary) -> Rect {
-        rect()
-            .width(Size::fill())
-            .horizontal()
-            .cross_align(Alignment::Center)
-            .spacing(6.)
-            .map(profile.icon, |row, icon| row.child(Self::icon(icon)))
-            .child(label().text(profile.name.clone()).max_lines(1))
-    }
+pub(super) fn profile_label(profile: &AgentProfileSummary) -> Rect {
+    rect()
+        .width(Size::fill())
+        .horizontal()
+        .cross_align(Alignment::Center)
+        .spacing(6.)
+        .maybe_child(BotIcon::for_profile(profile).map(profile_icon))
+        .child(label().text(profile.name.clone()).max_lines(1))
 }
 
 #[derive(PartialEq)]
 pub(super) struct BotEditorHost;
 
+impl BotEditorHost {
+    pub fn add(mut station: AppStation) {
+        station.write_channel(AppChannel::Bots).bots.editor = Some(BotEditorRequest {
+            key: TabId::new(),
+            definition: None,
+            remove: false,
+        });
+    }
+
+    pub fn edit(mut station: AppStation, profile: TabId, remove: bool) {
+        let Some(backend) = station.peek().backend.clone() else {
+            return;
+        };
+        spawn_in_window(async move {
+            let result = backend.connection.agent_profile(profile).await;
+            if station.peek().backend.is_none() {
+                return;
+            }
+            match result {
+                Ok(definition) => {
+                    station.write_channel(AppChannel::Bots).bots.editor = Some(BotEditorRequest {
+                        key: TabId::new(),
+                        definition: Some(definition),
+                        remove,
+                    });
+                }
+                Err(error) => {
+                    station.write_channel(AppChannel::Tabs).notice = Some(error.to_string())
+                }
+            }
+        });
+    }
+}
+
 impl Component for BotEditorHost {
     fn render(&self) -> impl IntoElement {
-        let ui = use_hook(BotUi::get);
-        let request = ui.editor.read().clone();
+        let bots = use_radio(AppChannel::Bots);
+        let request = bots.read().bots.editor.clone();
         rect().maybe_child(request.map(|request| BotEditor { request }))
     }
 }
 
 #[derive(PartialEq)]
 struct BotEditor {
-    request: EditorRequest,
+    request: BotEditorRequest,
+}
+
+impl BotEditor {
+    fn icon_colors(
+        mut color: State<Option<AgentIconColor>>,
+        selected: Option<AgentIconColor>,
+        active: Color,
+    ) -> Rect {
+        rect()
+            .width(Size::fill())
+            .horizontal()
+            .spacing(4.)
+            .content(Content::wrap_spacing(4.))
+            .child(
+                Button::new()
+                    .flat()
+                    .maybe(selected.is_none(), |button| button.background(active))
+                    .on_press(move |_| color.set(None))
+                    .child("Default"),
+            )
+            .children(BotIcon::COLORS.into_iter().map(move |(choice, name)| {
+                Button::new()
+                    .flat()
+                    .maybe(selected == Some(choice), |button| button.background(active))
+                    .on_press(move |_| color.set(Some(choice)))
+                    .child(
+                        rect()
+                            .width(Size::px(15.))
+                            .height(Size::px(15.))
+                            .corner_radius(8.)
+                            .background(BotIcon::stroke(choice))
+                            .a11y_alt(format!("{name} icon color")),
+                    )
+            }))
+    }
 }
 
 impl Component for BotEditor {
@@ -243,7 +116,8 @@ impl Component for BotEditor {
     }
 
     fn render(&self) -> impl IntoElement {
-        let mut ui = use_hook(BotUi::get);
+        let mut bots = use_radio(AppChannel::Bots);
+        let mut station: AppStation = use_radio_station();
         let initial = self.request.definition.as_ref();
         let name = use_state(|| {
             initial
@@ -259,6 +133,8 @@ impl Component for BotEditor {
         });
         let icon =
             use_state(|| initial.map_or(Some(AgentIcon::Robot), |profile| profile.draft.icon));
+        let icon_color = use_state(|| initial.and_then(|profile| profile.draft.icon_color));
+        let theme = use_theme();
         let mut pending = use_state(|| false);
         let mut error = use_state(|| None::<String>);
         let context = use_hook(ClientContext::get);
@@ -268,7 +144,7 @@ impl Component for BotEditor {
         let remove = self.request.remove;
         let mut close = move || {
             if !*pending.peek() {
-                ui.editor.set(None);
+                bots.write().bots.editor = None;
             }
         };
         let on_close_request = move |_| close();
@@ -277,7 +153,7 @@ impl Component for BotEditor {
             if *pending.peek() {
                 return;
             }
-            let Some(backend) = ui.backend.peek().clone() else {
+            let Some(backend) = station.peek().backend.clone() else {
                 return;
             };
             let mut words = match shell_words::split(&command.peek()) {
@@ -293,10 +169,14 @@ impl Component for BotEditor {
                 ));
                 return;
             };
+            let selected_icon = *icon.peek();
             let draft = AgentProfileDraft {
                 name: name.peek().clone(),
                 executable,
-                icon: *icon.peek(),
+                icon: selected_icon,
+                icon_color: icon_color
+                    .peek()
+                    .filter(|_| selected_icon.is_some_and(AgentIcon::supports_color)),
                 args: words.collect(),
             };
 
@@ -318,19 +198,19 @@ impl Component for BotEditor {
                         .await
                         .map(drop),
                 };
-                if ui
-                    .editor
+                if station
                     .peek()
+                    .bots
+                    .editor
                     .as_ref()
                     .is_none_or(|editor| editor.key != key)
-                    || ui.backend.peek().as_ref() != Some(&backend)
                 {
                     return;
                 }
                 match result {
                     Ok(()) => {
-                        ui.editor.set(None);
-                        ui.refresh();
+                        station.write_channel(AppChannel::Bots).bots.editor = None;
+                        BotState::refresh_catalog(station);
                     }
                     Err(failure) => {
                         error.set(Some(failure.to_string()));
@@ -353,6 +233,8 @@ impl Component for BotEditor {
             "Add bot"
         };
         let selected_icon = *icon.read();
+        let selected_color = *icon_color.read();
+        let active = theme.read().color(ColorRole::Active);
         Popup::new()
             .on_close_request(on_close_request)
             .child(PopupTitle::new(format!("{title} · {host}")))
@@ -388,16 +270,34 @@ impl Component for BotEditor {
                                                         .flat()
                                                         .on_press(move |_| icon.set(choice));
                                                     if selected_icon == choice {
-                                                        button = button.background((60, 75, 96));
+                                                        button = button.background(active);
                                                     }
                                                     button.child(match choice {
                                                         Some(choice) => {
-                                                            BotUi::icon(choice).into_element()
+                                                            let preview_color = selected_color
+                                                                .filter(|_| {
+                                                                    selected_icon == Some(choice)
+                                                                });
+                                                            profile_icon(BotIcon::new(
+                                                                choice,
+                                                                preview_color,
+                                                            ))
+                                                            .into_element()
                                                         }
                                                         None => label().text("None").into_element(),
                                                     })
                                                 }),
                                         ),
+                                )
+                                .maybe(
+                                    selected_icon.is_some_and(AgentIcon::supports_color),
+                                    |content| {
+                                        content.child("Icon color").child(Self::icon_colors(
+                                            icon_color,
+                                            selected_color,
+                                            active,
+                                        ))
+                                    },
                                 )
                                 .child("Command")
                                 .child(

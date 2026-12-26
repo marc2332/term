@@ -5,13 +5,15 @@ use freya::prelude::*;
 use freya::radio::*;
 use freya::router::RouterContext;
 use marcterm_protocol::{AgentActivity, AgentIcon, AgentProfileSummary};
-use marcterm_ui::state::{AppAction, AppChannel, AppState, Tab, TabId};
-use marcterm_ui::{TerminalProgress, WorkspaceRow};
+use marcterm_ui::state::{
+    AppAction, AppChannel, AppState, AppStation, BotRun, BotState, Tab, TabId,
+};
+use marcterm_ui::{BotIcon, TerminalProgress, WorkspaceRow};
 use rio_vt::event::ProgressReport;
 
 use crate::shell::chrome::menu::{menu_item, menu_separator};
 use crate::shell::routes::Route;
-use crate::shell::workspace::bot_profiles::{BotRun, BotUi};
+use crate::shell::workspace::bot_profiles::{BotEditorHost, PROFILE_ICON_SIZE, profile_icon};
 use crate::shell::workspace::tab_bar::SidebarItem;
 use crate::shell::workspace::tab_bar::heading::{
     SECTION_HEIGHT, hover_action_slot, section_button, section_heading,
@@ -48,7 +50,7 @@ pub(super) enum BotRow {
         panel_index: usize,
         title: String,
         profile_id: TabId,
-        saved_icon: Option<AgentIcon>,
+        saved_icon: Option<BotIcon>,
         progress: Option<ProgressReport>,
         activity: Option<AgentActivity>,
         active: bool,
@@ -58,18 +60,13 @@ pub(super) enum BotRow {
 }
 
 impl BotRow {
-    pub fn append_catalog(
-        items: &mut Vec<SidebarItem>,
-        state: &AppState,
-        ui: BotUi,
-        compact: bool,
-    ) {
-        let expanded = *ui.expanded.read();
+    pub fn append_catalog(items: &mut Vec<SidebarItem>, state: &AppState, compact: bool) {
+        let expanded = state.bots.expanded;
         items.push(SidebarItem::Bot(Self::Header { expanded, compact }));
         if !expanded || compact {
             return;
         }
-        let catalog = ui.catalog.read();
+        let catalog = &state.bots.catalog;
         let mut groups = Vec::new();
         match catalog.as_ref() {
             Some(Ok(catalog)) => {
@@ -104,7 +101,7 @@ impl BotRow {
                 .or_default()
                 .push((tab, agent));
         }
-        let runs = ui.runs.read();
+        let runs = &state.bots.runs;
         let active_tab = state.active_tab().map(|tab| tab.id);
         for (parent_index, (profile, available)) in groups.into_iter().enumerate() {
             let profile_id = profile.id;
@@ -137,7 +134,7 @@ impl BotRow {
                     panel_index,
                     title: agent.display_title().to_owned(),
                     profile_id: agent.profile.id,
-                    saved_icon: agent.profile.icon,
+                    saved_icon: BotIcon::for_profile(&agent.profile),
                     progress: tab.panel_progress(tab.active_panel),
                     activity: agent.activity,
                     active: active_tab == Some(tab.id),
@@ -166,7 +163,7 @@ impl BotRow {
                 panel_index,
                 title: agent.display_title().to_owned(),
                 profile_id: agent.profile.id,
-                saved_icon: agent.profile.icon,
+                saved_icon: BotIcon::for_profile(&agent.profile),
                 progress: tab.panel_progress(panel),
                 activity: agent.activity,
                 active: active && tab.active_panel == panel,
@@ -231,7 +228,8 @@ impl Component for BotRow {
     }
 
     fn render(&self) -> impl IntoElement {
-        let mut ui = use_hook(BotUi::get);
+        let mut bots = use_radio(AppChannel::Bots);
+        let station: AppStation = use_radio_station();
         let mut radio = use_radio(AppChannel::Tabs);
         let router = use_hook(RouterContext::get);
         let theme = use_theme();
@@ -245,9 +243,10 @@ impl Component for BotRow {
         let content = match self.clone() {
             Self::Header { expanded, compact } => section_button()
                 .on_press(move |_| {
-                    ui.expanded.toggle();
-                    if *ui.expanded.peek() {
-                        ui.refresh();
+                    let expanded = !station.peek().bots.expanded;
+                    bots.write().bots.expanded = expanded;
+                    if expanded {
+                        BotState::refresh_catalog(station);
                     }
                 })
                 .child(
@@ -256,7 +255,7 @@ impl Component for BotRow {
                         !expanded,
                         compact,
                         Some(
-                            BotUi::icon(AgentIcon::Robot)
+                            profile_icon(BotIcon::new(AgentIcon::Robot, None))
                                 .width(Size::px(14.))
                                 .height(Size::px(14.))
                                 .stroke((150, 150, 150)),
@@ -271,7 +270,7 @@ impl Component for BotRow {
                             "Add bot",
                             move |event| {
                                 event.stop_propagation();
-                                ui.add();
+                                BotEditorHost::add(station);
                             },
                         ))
                     }),
@@ -285,7 +284,7 @@ impl Component for BotRow {
                 let id = profile.id;
                 let on_run = move |event: Event<PressEventData>| {
                     event.stop_propagation();
-                    ui.start(id);
+                    BotState::start(station, id);
                 };
                 let open_menu = available.then(|| {
                     EventHandler::from(move |from_down| {
@@ -294,27 +293,26 @@ impl Component for BotRow {
                                 .child(menu_item(
                                     SvgViewer::new(lucide::pencil()),
                                     "Edit bot",
-                                    move || ui.edit(radio, id, false),
+                                    move || BotEditorHost::edit(station, id, false),
                                 ))
                                 .child(menu_separator(theme.peek().color(ColorRole::Border)))
                                 .child(menu_item(
                                     SvgViewer::new(lucide::trash()),
                                     "Remove bot",
-                                    move || ui.edit(radio, id, true),
+                                    move || BotEditorHost::edit(station, id, true),
                                 )),
                             from_down,
                         );
                     })
                 });
 
-                let mut row = WorkspaceRow::new(
-                    profile.name,
-                    rect().maybe_child(profile.icon.map(BotUi::icon)),
-                );
+                let icon = BotIcon::for_profile(&profile);
+                let mut row =
+                    WorkspaceRow::new(profile.name, rect().maybe_child(icon.map(profile_icon)));
                 if available {
                     row = row.trailing(hover_action_slot(
                         hovered && !busy,
-                        SvgViewer::new(lucide::plus()),
+                        SvgViewer::new(lucide::play()),
                         "Run bot",
                         on_run,
                     ));
@@ -346,7 +344,7 @@ impl Component for BotRow {
                             .flat()
                             .on_press(move |_| {
                                 if let Some(profile) = profile {
-                                    ui.runs.write().remove(&profile);
+                                    bots.write().bots.runs.remove(&profile);
                                 }
                             })
                             .child("Hide"),
@@ -375,9 +373,7 @@ impl Component for BotRow {
                     state.switch_to_tab(tab);
                     drop(state);
                     if let Some(AgentActivity::Stopped(id)) = activity {
-                        if !ui.acknowledged_stops.peek().contains(&id) {
-                            ui.acknowledged_stops.write().insert(id);
-                        }
+                        BotState::acknowledge_stop(station, id);
                     }
 
                     let route = Route::WorkspaceTab { tab_id: tab };
@@ -404,17 +400,18 @@ impl Component for BotRow {
                     );
                 };
 
-                let icon = ui
+                let state = bots.read();
+                let icon = state
+                    .bots
                     .catalog
-                    .read()
                     .as_ref()
                     .and_then(|result| result.as_ref().ok())
                     .and_then(|catalog| catalog.profile(profile_id))
-                    .map_or(saved_icon, |profile| profile.icon);
+                    .map_or(saved_icon, BotIcon::for_profile);
                 let activity = activity.filter(|_| !radio.read().exited_panels.contains(&panel));
                 let indicator = match activity {
                     Some(AgentActivity::Stopped(id)) => {
-                        (!ui.acknowledged_stops.read().contains(&id)).then(|| {
+                        (!state.bots.acknowledged_stops.contains(&id)).then(|| {
                             rect()
                                 .width(Size::px(20.))
                                 .height(Size::px(20.))
@@ -442,7 +439,7 @@ impl Component for BotRow {
                 };
                 let session_label = standalone.then(|| format!("Bot session: {title}"));
                 let icon_width = if icon.is_some() {
-                    BotUi::ICON_SIZE + PANEL_ICON_GAP
+                    PROFILE_ICON_SIZE + PANEL_ICON_GAP
                 } else {
                     0.
                 };
@@ -457,7 +454,7 @@ impl Component for BotRow {
                             .maybe(standalone, |row| {
                                 row.padding((0., 0., 0., RUN_TITLE_GUTTER - icon_width))
                             })
-                            .maybe_child(icon.map(BotUi::icon))
+                            .maybe_child(icon.map(profile_icon))
                             .child(
                                 label()
                                     .width(Size::flex(1.))

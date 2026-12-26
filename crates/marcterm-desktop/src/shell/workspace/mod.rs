@@ -11,11 +11,11 @@ use freya::radio::*;
 use freya::router::{Outlet, RouterContext};
 use marcterm_ui::ModalHost;
 use marcterm_ui::remote::ClientContext;
-use marcterm_ui::state::{AppAction, AppChannel, AppStation, Axis, Modal};
+use marcterm_ui::state::{AppAction, AppChannel, AppStation, Axis, BotState, Modal};
 use marcterm_ui::workspace::ServerWorkspace;
 
 use crate::shell::workspace::{
-    bot_profiles::{BotEditorHost, BotUi},
+    bot_profiles::BotEditorHost,
     panel::AltHeld,
     panel_chooser::SplitChooser,
     shortcuts::Shortcut,
@@ -84,14 +84,13 @@ impl Component for DesktopWorkspace {
         use_provide_context(move || expanded_panel);
         let chooser = SplitChooser(use_state(|| None));
         use_provide_context(move || chooser);
-        let bots = BotUi::use_provider();
-
         let mut radio = use_radio(AppChannel::Tabs);
+        let bots = use_radio(AppChannel::Bots);
         let station: AppStation = use_radio_station();
         let router = use_hook(RouterContext::get);
-        use_side_effect(move || bots.sync(radio.read().backend.clone()));
+        use_side_effect(move || BotState::ensure_catalog(station));
         use_side_effect(move || chooser.reconcile(radio));
-        use_side_effect(move || bots.reconcile(radio));
+        use_side_effect(move || BotState::reconcile(radio, bots));
         let mut previous_route = None;
         use_side_effect(move || {
             let route = router.current::<Route>();
@@ -134,7 +133,7 @@ impl Component for DesktopWorkspace {
             if !focused {
                 ctrl_held.set_if_modified(false);
             } else if !was_focused {
-                bots.acknowledge_stopped(&station.peek());
+                BotState::acknowledge_stopped(station);
             }
             was_focused = focused;
         });

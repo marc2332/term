@@ -53,7 +53,7 @@ fn launch() -> (TestingRunner, Counters) {
 }
 
 #[test]
-fn long_press_activates_once_and_suppresses_release_for_touch_and_mouse() {
+fn long_press_only_activates_and_suppresses_release_on_android() {
     for is_touch in [true, false] {
         let (mut runner, counters) = launch();
         if is_touch {
@@ -62,7 +62,8 @@ fn long_press_activates_once_and_suppresses_release_for_touch_and_mouse() {
             runner.press_at((50., 50.));
         }
         runner.poll_n(Duration::from_millis(10), 8);
-        assert_eq!(*counters.holds.peek(), 1);
+        let long_press = cfg!(target_os = "android");
+        assert_eq!(*counters.holds.peek(), usize::from(long_press));
 
         if is_touch {
             runner.release_touch_at((50., 50.));
@@ -70,8 +71,8 @@ fn long_press_activates_once_and_suppresses_release_for_touch_and_mouse() {
             runner.release_at((50., 50.));
         }
         runner.poll_n(Duration::from_millis(10), 5);
-        assert_eq!(*counters.holds.peek(), 1);
-        assert_eq!(*counters.taps.peek(), 0);
+        assert_eq!(*counters.holds.peek(), usize::from(long_press));
+        assert_eq!(*counters.taps.peek(), usize::from(!long_press));
     }
 }
 

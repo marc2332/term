@@ -8,10 +8,11 @@ use freya::radio::*;
 use freya::router::RouterContext;
 use freya_gestures::LongPress;
 use freya_page::Page;
-use marcterm_protocol::{AgentCatalog, AgentIcon, AgentPanel};
+use marcterm_protocol::{AgentCatalog, AgentPanel};
 use marcterm_ui::remote::ClientContext;
-use marcterm_ui::state::{AppAction, AppChannel, AppState, ProjectId, Tab, TabId, WorktreeEntry};
-use marcterm_ui::workspace::current_backend;
+use marcterm_ui::state::{
+    AppAction, AppChannel, AppState, BotState, ProjectId, Tab, TabId, WorktreeEntry,
+};
 use marcterm_ui::{BotIcon, WorkspaceRow};
 
 use crate::shell::{
@@ -25,19 +26,20 @@ impl Component for SessionTree {
     fn render(&self) -> impl IntoElement {
         let client = use_hook(ClientContext::get);
         let radio = use_radio(AppChannel::Tabs);
-        let backend = use_hook(current_backend);
-        let mut catalog = use_state(|| None::<AgentCatalog>);
-        use_future(move || {
-            let backend = backend.clone();
-            async move {
-                if let Some(backend) = backend
-                    && let Ok(profiles) = backend.connection.agent_catalog().await
-                {
-                    catalog.set_if_modified(Some(profiles));
-                }
-            }
+        let bots = use_radio(AppChannel::Bots);
+        let station = use_radio_station();
+        use_side_effect(move || BotState::refresh_catalog(station));
+        let rows = use_memo(move || {
+            let state = radio.read();
+            let bots = bots.read();
+            SessionRow::list(
+                &state,
+                bots.bots
+                    .catalog
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok()),
+            )
         });
-        let rows = use_memo(move || SessionRow::list(&radio.read(), catalog.read().as_ref()));
 
         let on_session_menu = move |_| {
             let on_press = move |_| {
@@ -118,12 +120,12 @@ enum SessionRow {
     BotGroup {
         id: TabId,
         name: String,
-        icon: Option<AgentIcon>,
+        icon: Option<BotIcon>,
     },
     BotPanel {
         id: TabId,
         title: String,
-        icon: Option<AgentIcon>,
+        icon: Option<BotIcon>,
     },
     Projects,
     Terminals,
@@ -197,25 +199,22 @@ impl SessionRow {
     }
 
     fn bot_panel(agent: &AgentPanel, catalog: Option<&AgentCatalog>) -> Self {
-        let icon = catalog
+        let profile = catalog
             .and_then(|catalog| catalog.profile(agent.profile.id))
-            .map_or(agent.profile.icon, |profile| profile.icon);
+            .unwrap_or(&agent.profile);
         Self::BotPanel {
             id: agent.panel_id,
             title: agent.display_title().to_owned(),
-            icon,
+            icon: BotIcon::for_profile(profile),
         }
     }
 
-    fn bot_row(title: &str, icon: Option<AgentIcon>) -> WorkspaceRow {
+    fn bot_row(title: &str, icon: Option<BotIcon>) -> WorkspaceRow {
         WorkspaceRow::new(
             title,
-            rect().maybe_child(icon.map(|icon| {
-                BotIcon(icon)
-                    .svg()
-                    .width(Size::px(18.))
-                    .height(Size::px(18.))
-            })),
+            rect().maybe_child(
+                icon.map(|icon| icon.svg().width(Size::px(18.)).height(Size::px(18.))),
+            ),
         )
     }
 
@@ -249,7 +248,7 @@ impl SessionRow {
             rows.push(Self::BotGroup {
                 id: profile.id,
                 name: profile.name.clone(),
-                icon: profile.icon,
+                icon: BotIcon::for_profile(profile),
             });
             rows.extend(panels);
         }

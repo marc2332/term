@@ -13,7 +13,7 @@ use futures::executor::block_on;
 use marcterm_client::Connection;
 use marcterm_desktop::shell::DesktopShell;
 use marcterm_projects::{DiffStats, ProjectInfo, PullRequestInfo, PullRequestStatus, Worktree};
-use marcterm_protocol::{AgentIcon, AgentProfileDraft};
+use marcterm_protocol::{AgentIcon, AgentIconColor, AgentProfileDraft};
 use marcterm_secrets::Secrets;
 use marcterm_server::api::{ServerState, router};
 use marcterm_server::auth::{Auth, random_id};
@@ -492,6 +492,7 @@ fn worktree_agent_standalone_run_can_be_reselected_and_closed_from_sidebar() {
             .create_agent_profile(&AgentProfileDraft {
                 name: "Reviewer".into(),
                 icon: Some(AgentIcon::Shield),
+                icon_color: None,
                 executable: "/bin/sh".into(),
                 args: vec![],
             })
@@ -621,6 +622,7 @@ fn worktree_agent_checkout_moves_the_same_live_panel_without_confirmation() {
             .create_agent_profile(&AgentProfileDraft {
                 name: "Scout".into(),
                 icon: None,
+                icon_color: None,
                 executable: "/bin/sh".into(),
                 args: vec![
                     "-c".into(),
@@ -878,6 +880,30 @@ fn worktree_agent_split_chooser_waits_for_confirmation() {
                     == 2
             })
     });
+
+    key(&mut sidebar, Key::Character("=".into()), Modifiers::ALT);
+    sidebar.wait_for(|sidebar| sidebar.action_exists("Split Right chooser"));
+    sidebar.click_label("Choose a bot…");
+    sidebar.wait_for(|sidebar| sidebar.label_exists("No bots configured on this host"));
+    sidebar.click_label("Add a bot…");
+    sidebar.wait_for(|sidebar| sidebar.label_exists("Add bot · Archive server"));
+    sidebar.fill_input("Bot name", "Checkout reviewer");
+    sidebar.fill_input("Executable and arguments", "/bin/sh");
+    sidebar.click_label("Save");
+    sidebar.wait_for(|sidebar| {
+        !sidebar.label_exists("Add bot · Archive server")
+            && !sidebar.label_exists("No bots configured on this host")
+            && sidebar
+                .0
+                .find_many(|node, element| {
+                    (Label::try_downcast(element)
+                        .is_some_and(|label| label.text == "Checkout reviewer")
+                        && node.is_visible())
+                    .then_some(())
+                })
+                .len()
+                == 2
+    });
 }
 
 #[test]
@@ -897,6 +923,7 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
                 .create_agent_profile(&AgentProfileDraft {
                     name: name.into(),
                     icon: Some(icon),
+                    icon_color: None,
                     executable: "/bin/sh".into(),
                     args: Vec::new(),
                 })
@@ -1152,6 +1179,9 @@ fn worktree_agent_saves_a_multiline_command_as_literal_arguments_without_launchi
     assert!(sidebar.action_exists("Pi Agent"));
     assert!(sidebar.action_exists("OpenCode"));
     sidebar.click_action("Claude Code");
+    assert!(!sidebar.action_exists("Violet icon color"));
+    sidebar.click_action("Shield");
+    sidebar.click_action("Violet icon color");
     sidebar.fill_input("Bot name", "Reviewer");
     sidebar.fill_input(
         "Executable and arguments",
@@ -1182,7 +1212,9 @@ fn worktree_agent_saves_a_multiline_command_as_literal_arguments_without_launchi
             .unwrap();
         assert_eq!(profile.revision, 2);
         assert_eq!(profile.draft.executable, "/bin/sh");
-        assert_eq!(profile.draft.icon, Some(AgentIcon::Claude));
+        assert_eq!(profile.draft.icon, Some(AgentIcon::Shield));
+        assert_eq!(profile.draft.icon_color, Some(AgentIconColor::Violet));
+        assert_eq!(catalog.profiles[0].icon_color, Some(AgentIconColor::Violet));
         assert_eq!(
             profile.draft.args,
             [

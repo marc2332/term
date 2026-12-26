@@ -2,8 +2,9 @@ use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
 use marcterm_protocol::{
-    AgentIcon, AgentPanel, AgentProfileSummary, AgentTarget, TabId, WorkspaceCommand,
-    WorkspaceLayout, WorkspacePanel, WorkspaceProject, WorkspaceSessionInfo, WorkspaceTab,
+    AgentIcon, AgentIconColor, AgentPanel, AgentProfileSummary, AgentTarget, TabId,
+    WorkspaceCommand, WorkspaceLayout, WorkspacePanel, WorkspaceProject, WorkspaceSessionInfo,
+    WorkspaceTab,
 };
 use serde_json::json;
 
@@ -70,6 +71,7 @@ fn agent_panel_metadata_stays_with_its_leaf_when_swapped() {
                     id: profile_id,
                     name: "Reviewer".into(),
                     icon: Some(AgentIcon::Shield),
+                    icon_color: Some(AgentIconColor::Violet),
                 },
             },
             worktree.clone(),
@@ -89,7 +91,7 @@ fn agent_panel_metadata_stays_with_its_leaf_when_swapped() {
         json!({
             "Horizontal": [
                 {"Leaf": {"cwd": worktree, "session_id": "bot", "agent": {
-                    "panel_id": panel_id, "profile": {"id": profile_id, "name": "Reviewer", "icon": "shield"}
+                    "panel_id": panel_id, "profile": {"id": profile_id, "name": "Reviewer", "icon": "shield", "icon_color": "violet"}
                 }}},
                 {"Leaf": {"cwd": worktree, "session_id": "shell"}}
             ]
@@ -109,6 +111,7 @@ fn agent_panel_standalone_rejects_split_and_conflicting_publication() {
             id: TabId::new(),
             name: "Reviewer".into(),
             icon: None,
+            icon_color: None,
         },
     };
     let cwd = PathBuf::from("/runs/one");

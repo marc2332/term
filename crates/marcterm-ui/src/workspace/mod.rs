@@ -351,8 +351,12 @@ impl WorkspaceContext {
             task.try_cancel();
         }
         let mut station = self.station;
-        let mut state = station.write_channel(AppChannel::Tabs);
-        state.tabs.clear();
+        {
+            let mut state = station.write_channel(AppChannel::Tabs);
+            state.backend = None;
+            state.tabs.clear();
+        }
+        station.write_channel(AppChannel::Bots).bots = Default::default();
     }
 }
 

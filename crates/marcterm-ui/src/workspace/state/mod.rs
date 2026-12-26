@@ -1,3 +1,4 @@
+mod bots;
 mod panels;
 mod reducer;
 mod tabs;
@@ -6,6 +7,7 @@ mod workspace;
 pub use crate::workspace::projects::{
     ArchiveWorktrees, Project, ProjectId, WorktreeEntry, WorktreeGroup,
 };
+pub use bots::{BotEditorRequest, BotRun, BotState};
 pub use marcterm_protocol::TabId;
 pub use panels::{Axis, PanelNode, PanelTask};
 pub use reducer::AppAction;
@@ -45,6 +47,7 @@ pub enum Modal {
 #[derive(Clone, PartialEq)]
 pub struct AppState {
     pub tabs: Vec<Tab>,
+    pub bots: BotState,
     pub active_tab: usize,
     pub projects: Vec<Project>,
     pub(crate) only_active_worktrees_by_default: bool,
@@ -67,6 +70,7 @@ impl AppState {
     pub fn new(font_size: f32, font_family: Option<String>) -> Self {
         Self {
             tabs: vec![],
+            bots: BotState::default(),
             active_tab: 0,
             projects: vec![],
             only_active_worktrees_by_default: false,
@@ -662,6 +666,7 @@ pub enum NavDirection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AppChannel {
     Tabs,
+    Bots,
 }
 
 impl RadioChannel<AppState> for AppChannel {}

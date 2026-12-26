@@ -9,7 +9,7 @@ use futures::executor::block_on;
 use marcterm_android::shell::{AndroidEnvironment, AndroidShell, KeyboardControl};
 use marcterm_client::{Connection, StreamCommand, StreamEvent};
 use marcterm_desktop::shell::DesktopShell;
-use marcterm_protocol::{TabId, WorkspaceCommand, WorkspacePanel, WorkspaceTab};
+use marcterm_protocol::{AgentProfileDraft, TabId, WorkspaceCommand, WorkspacePanel, WorkspaceTab};
 use marcterm_secrets::{ExposeSecret, Secrets};
 use marcterm_server::api::{ServerState, router};
 use marcterm_server::auth::{Auth, random_id};
@@ -315,6 +315,17 @@ impl KeyboardEvents {
 
 #[cfg(feature = "simulate-android")]
 fn launch_android(path: PathBuf) -> (TestingRunner, State<f32>, State<usize>) {
+    launch_android_with_secrets(
+        path,
+        Secrets::with_store(keyring_core::mock::Store::new().unwrap()),
+    )
+}
+
+#[cfg(feature = "simulate-android")]
+fn launch_android_with_secrets(
+    path: PathBuf,
+    secrets: Secrets,
+) -> (TestingRunner, State<f32>, State<usize>) {
     let (mut runner, events) = TestingRunner::new(
         move || {
             let keyboard = use_hook(KeyboardEvents::get);
@@ -327,10 +338,8 @@ fn launch_android(path: PathBuf) -> (TestingRunner, State<f32>, State<usize>) {
             }
         },
         (390., 900.).into(),
-        |runner| {
-            runner.provide_root_context(|| {
-                Secrets::with_store(keyring_core::mock::Store::new().unwrap())
-            });
+        move |runner| {
+            runner.provide_root_context(|| secrets);
             let events = runner.provide_root_context(|| KeyboardEvents {
                 height: State::create(0.),
                 requests: State::create(0),
@@ -1995,6 +2004,71 @@ fn reopening_the_only_client_automatically_controls_its_existing_terminal() {
 }
 
 #[test]
+#[cfg(unix)]
+fn desktop_bot_handoff_keeps_the_same_pty() {
+    let server = Server::new();
+    let _runtime_guard = server.runtime.enter();
+    server.runtime.block_on(async {
+        let connection = Connection::connect(&server.endpoint, &server.api_key, Some(&server.id))
+            .await
+            .unwrap();
+        connection
+            .create_agent_profile(&AgentProfileDraft {
+                name: "Handoff reviewer".into(),
+                icon: None,
+                icon_color: None,
+                executable: "/bin/sh".into(),
+                args: vec![],
+            })
+            .await
+            .unwrap();
+    });
+    let path = server.directory.path().join("bot-handoff.json");
+    block_on(DeviceProfile::save(&path, &[server.profile("Bot host")])).unwrap();
+
+    let mut first = launch(path.clone(), 1100.);
+    click_label(&mut first, "Bot host");
+    sign_in(&mut first, &server.api_key);
+    wait_for(&mut first, |runner| {
+        label_exists(runner, "Handoff reviewer")
+    });
+    let profile = first
+        .find(|node, element| {
+            Label::try_downcast(element)
+                .filter(|label| label.text == "Handoff reviewer")
+                .map(|_| node.layout().area.center().to_f64())
+        })
+        .unwrap();
+    first.move_cursor_to(profile);
+    wait_for(&mut first, |runner| device_status_exists(runner, "Run bot"));
+    click_action(&mut first, "Run bot");
+    wait_for(&mut first, |runner| {
+        terminal_count(runner) == 1
+            && server.sessions().len() == 1
+            && server.sessions()[0].controller_attached
+    });
+    let terminal_id = server.sessions()[0].id.clone();
+
+    let mut second = launch(path, 1100.);
+    click_label(&mut second, "Bot host");
+    sign_in(&mut second, &server.api_key);
+    wait_for(&mut second, |runner| {
+        device_status_exists(runner, "Bot session: Handoff reviewer")
+    });
+    click_action(&mut second, "Bot session: Handoff reviewer");
+    wait_for(&mut second, |runner| label_exists(runner, "Take control"));
+    assert!(!label_exists(&first, "Take control"));
+    click_label(&mut second, "Take control");
+    wait_for(&mut first, |runner| label_exists(runner, "Take control"));
+    wait_for(&mut second, |runner| {
+        !label_exists(runner, "Take control") && !label_exists(runner, "Taking control…")
+    });
+    assert!(server.sessions()[0].controller_attached);
+    assert_eq!(server.sessions().len(), 1);
+    assert_eq!(server.sessions()[0].id, terminal_id);
+}
+
+#[test]
 fn observed_terminal_can_take_control_and_fit_its_own_viewport() {
     let server = Server::new();
     let _runtime_guard = server.runtime.enter();
@@ -2102,19 +2176,20 @@ fn observed_terminal_can_take_control_and_fit_its_own_viewport() {
 
 #[test]
 #[cfg(feature = "simulate-android")]
-fn mobile_long_press_does_not_crash_on_close_and_sleep() {
+fn simulated_android_context_menu_can_close_and_sleep() {
     let server = Server::new();
     let _runtime_guard = server.runtime.enter();
-    let path = server.directory.path().join("mobile-long-press.json");
+    let path = server.directory.path().join("mobile-close.json");
     block_on(DeviceProfile::save(
         &path,
         &[server.profile("Touch server")],
     ))
     .unwrap();
-    let (mut runner, _, _) = launch_android(path);
+    let secrets = Secrets::with_store(keyring_core::mock::Store::new().unwrap());
+    secrets.save(&server.id, &server.api_key).unwrap();
+    let (mut runner, _, _) = launch_android_with_secrets(path, secrets);
     click_label(&mut runner, "Touch server");
-    sign_in(&mut runner, &server.api_key);
-    click_label(&mut runner, "Session");
+    click_label(&mut runner, "Test session");
     click_label(&mut runner, "New Terminal");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1
@@ -2123,7 +2198,7 @@ fn mobile_long_press_does_not_crash_on_close_and_sleep() {
     });
     runner.poll_n(Duration::from_millis(10), 25);
     click_action(&mut runner, "Back");
-    let hold_menu = |runner: &mut TestingRunner, title: &str| {
+    let open_menu = |runner: &mut TestingRunner, title: &str| {
         runner.poll_n(Duration::from_millis(10), 25);
         let area = runner
             .find(|node, element| {
@@ -2132,28 +2207,20 @@ fn mobile_long_press_does_not_crash_on_close_and_sleep() {
             })
             .unwrap();
         let point = area.center().to_f64();
-        runner.press_touch_at(point);
-        runner.poll_n(Duration::from_millis(10), 60);
-        runner.move_touch_to((point.x + 6., point.y));
+        runner.move_cursor_to(point);
         runner.sync_and_update();
-        assert!(label_exists(runner, "Close") || label_exists(runner, "Sleep"));
-        runner.release_touch_at((point.x + 6., point.y));
-        runner.poll_n(Duration::from_millis(10), 20);
+        for name in [MouseEventName::MouseDown, MouseEventName::MouseUp] {
+            runner.send_event(PlatformEvent::Mouse {
+                name,
+                cursor: point,
+                button: Some(MouseButton::Right),
+            });
+            runner.sync_and_update();
+        }
     };
-    hold_menu(&mut runner, "Open terminal");
+    open_menu(&mut runner, "Open terminal");
     click_label(&mut runner, "Close");
     wait_for(&mut runner, |_| server.sessions().is_empty());
-    runner.poll_n(Duration::from_millis(10), 25);
-    drop(runner);
-    let path = server.directory.path().join("mobile-sleep.json");
-    block_on(DeviceProfile::save(
-        &path,
-        &[server.profile("Touch server")],
-    ))
-    .unwrap();
-    let (mut runner, _, _) = launch_android(path);
-    click_label(&mut runner, "Touch server");
-    sign_in(&mut runner, &server.api_key);
 
     let project = server.directory.path().join("touch-project");
     let trunk = project.join("trunk");
@@ -2166,42 +2233,46 @@ fn mobile_long_press_does_not_crash_on_close_and_sleep() {
             .unwrap()
             .success()
     );
-    click_label(&mut runner, "Session");
-    click_label(&mut runner, "Add Project");
-    fill_input(
-        &mut runner,
-        "Path to git repository",
-        &project.display().to_string(),
-    );
-    click_label(&mut runner, "Add");
-    let worktree = |runner: &TestingRunner| {
-        runner.find(|node, element| {
-            let paragraph = Paragraph::try_downcast(element)?;
-            (node.is_visible()
-                && paragraph
-                    .spans
-                    .iter()
-                    .map(|span| span.text.as_ref())
-                    .collect::<String>()
-                    == "trunk")
-                .then(|| node.layout().area.center().to_f64())
-        })
-    };
-    wait_for(&mut runner, |runner| worktree(runner).is_some());
-    click_label(&mut runner, "touch-project");
-    wait_for(&mut runner, |runner| worktree(runner).is_none());
-    click_label(&mut runner, "touch-project");
-    wait_for(&mut runner, |runner| worktree(runner).is_some());
-    runner.click_at(worktree(&runner).unwrap());
-    runner.sync_and_update();
-    wait_for(&mut runner, |runner| {
-        terminal_count(runner) == 1
-            && server.sessions().len() == 1
-            && !label_exists(runner, "Connecting to server…")
+    server.runtime.block_on(async {
+        let connection = Connection::connect(&server.endpoint, &server.api_key, Some(&server.id))
+            .await
+            .unwrap()
+            .for_workspace_session(&server.session_id)
+            .unwrap();
+        let control = connection.control().await;
+        let session = connection
+            .create_session(Some(trunk.display().to_string()))
+            .await
+            .unwrap();
+        control
+            .send_workspace_command(WorkspaceCommand::OpenProject {
+                root: project.clone(),
+            })
+            .await
+            .unwrap();
+        control
+            .send_workspace_command(WorkspaceCommand::OpenTab {
+                project: Some(project),
+                tab: WorkspaceTab {
+                    id: TabId::new(),
+                    worktree: Some(trunk.clone()),
+                    custom_title: None,
+                    group: None,
+                    active_leaf: 0,
+                    layout: WorkspacePanel::Leaf {
+                        cwd: Some(trunk),
+                        session_id: session.id,
+                        agent: None,
+                    },
+                },
+            })
+            .await
+            .unwrap();
     });
-    runner.poll_n(Duration::from_millis(10), 25);
-    click_action(&mut runner, "Back");
-    hold_menu(&mut runner, "Open terminal");
+    wait_for(&mut runner, |runner| {
+        device_status_exists(runner, "Open terminal")
+    });
+    open_menu(&mut runner, "Open terminal");
     assert!(label_exists(&runner, "Sleep"));
     click_label(&mut runner, "Sleep");
     wait_for(&mut runner, |_| server.sessions().is_empty());
@@ -2212,7 +2283,7 @@ fn mobile_long_press_does_not_crash_on_close_and_sleep() {
 
 #[test]
 #[cfg(unix)]
-fn holding_a_sidebar_tab_opens_its_menu_without_dismissing_it_on_release() {
+fn desktop_sidebar_tab_menu_requires_right_click_instead_of_long_press() {
     let server = Server::with_shell(Some("/bin/sh".into()));
     let _runtime_guard = server.runtime.enter();
     let path = server.directory.path().join("hold-tab.json");
@@ -2220,7 +2291,7 @@ fn holding_a_sidebar_tab_opens_its_menu_without_dismissing_it_on_release() {
     let mut runner = launch(path, 1100.);
     click_label(&mut runner, "Hold server");
     sign_in(&mut runner, &server.api_key);
-    click_label(&mut runner, "New Terminal");
+    click_action(&mut runner, "New tab");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1 && server.sessions().len() == 1
     });
@@ -2255,11 +2326,10 @@ fn holding_a_sidebar_tab_opens_its_menu_without_dismissing_it_on_release() {
     let session_id = server.sessions()[0].id.clone();
     runner.press_at(point);
     runner.poll_n(Duration::from_millis(10), 60);
-    assert!(label_exists(&runner, "Rename"));
+    assert!(!label_exists(&runner, "Rename"));
     runner.release_at(point);
     runner.sync_and_update();
-    assert!(label_exists(&runner, "Rename"));
-    assert!(label_exists(&runner, "Close"));
+    assert!(!label_exists(&runner, "Rename"));
 
     let open_menu = |runner: &mut TestingRunner, title: &str| {
         runner.poll_n(Duration::from_millis(10), 25);
@@ -2295,6 +2365,9 @@ fn holding_a_sidebar_tab_opens_its_menu_without_dismissing_it_on_release() {
         runner.sync_and_update();
     };
 
+    open_menu(&mut runner, "Terminal");
+    assert!(label_exists(&runner, "Rename"));
+    assert!(label_exists(&runner, "Close"));
     click_label(&mut runner, "Rename");
     runner.write_text("Renamed terminal");
     runner.press_key(Key::Named(NamedKey::Enter));

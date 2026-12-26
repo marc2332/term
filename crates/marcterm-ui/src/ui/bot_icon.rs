@@ -1,16 +1,40 @@
 use freya::icons::lucide;
 use freya::prelude::*;
-use marcterm_protocol::AgentIcon;
+use marcterm_protocol::{AgentIcon, AgentIconColor, AgentProfileSummary};
 
 use crate::ProgramIcon;
 
-pub struct BotIcon(pub AgentIcon);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct BotIcon {
+    icon: AgentIcon,
+    color: Option<AgentIconColor>,
+}
 
 impl BotIcon {
+    pub const COLORS: [(AgentIconColor, &str); 8] = [
+        (AgentIconColor::Blue, "Blue"),
+        (AgentIconColor::Mint, "Mint"),
+        (AgentIconColor::Pink, "Pink"),
+        (AgentIconColor::Gold, "Gold"),
+        (AgentIconColor::Violet, "Violet"),
+        (AgentIconColor::Cyan, "Cyan"),
+        (AgentIconColor::Coral, "Coral"),
+        (AgentIconColor::Lime, "Lime"),
+    ];
+
+    pub fn new(icon: AgentIcon, color: Option<AgentIconColor>) -> Self {
+        let color = color.filter(|_| icon.supports_color());
+        Self { icon, color }
+    }
+
+    pub fn for_profile(profile: &AgentProfileSummary) -> Option<Self> {
+        profile.icon.map(|icon| Self::new(icon, profile.icon_color))
+    }
+
     pub fn svg(self) -> SvgViewer {
         let symbol = |source, name| (SvgViewer::new(source), name);
         let program = |icon: ProgramIcon| (icon.svg(), icon.name());
-        let (viewer, name) = match self.0 {
+        let (viewer, name) = match self.icon {
             AgentIcon::Robot => symbol(lucide::bot(), "Robot"),
             AgentIcon::Sparkles => symbol(lucide::sparkles(), "Sparkles"),
             AgentIcon::Shield => symbol(lucide::shield(), "Shield"),
@@ -30,6 +54,22 @@ impl BotIcon {
             AgentIcon::Claude => program(ProgramIcon::Claude),
             AgentIcon::OpenCode => program(ProgramIcon::OpenCode),
         };
-        viewer.a11y_alt(name)
+        viewer.a11y_alt(name).map(self.color, |viewer, color| {
+            viewer.stroke(Self::stroke(color))
+        })
+    }
+
+    pub fn stroke(color: AgentIconColor) -> Color {
+        let (red, green, blue) = match color {
+            AgentIconColor::Blue => (130, 171, 255),
+            AgentIconColor::Mint => (82, 208, 169),
+            AgentIconColor::Pink => (232, 147, 197),
+            AgentIconColor::Gold => (243, 188, 108),
+            AgentIconColor::Violet => (179, 153, 244),
+            AgentIconColor::Cyan => (109, 204, 225),
+            AgentIconColor::Coral => (241, 151, 132),
+            AgentIconColor::Lime => (193, 212, 128),
+        };
+        Color::from_rgb(red, green, blue)
     }
 }
