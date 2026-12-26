@@ -117,5 +117,10 @@ fn agent_panel_standalone_rejects_split_and_conflicting_publication() {
             })
             .is_err()
     );
+    assert!(!workspace.clear_detected_agent("bot").unwrap());
+    assert_eq!(
+        workspace.loose_tabs[0].layout.agent().unwrap().panel_id,
+        panel_id
+    );
     assert_eq!(workspace.session_ids(), ["bot"]);
 }

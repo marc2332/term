@@ -278,17 +278,12 @@ impl WorkspaceLayout {
         Ok(())
     }
 
-    pub fn agent_location(&self, session_id: &str) -> Option<(Option<&PathBuf>, &WorkspaceTab)> {
+    pub fn terminal_location(&self, session_id: &str) -> Option<(Option<&PathBuf>, &WorkspaceTab)> {
         self.projects
             .iter()
             .flat_map(|project| project.tabs.iter().map(|tab| (Some(&project.root), tab)))
             .chain(self.loose_tabs.iter().map(|tab| (None, tab)))
-            .find(|(_, tab)| {
-                tab.layout
-                    .leaf(session_id)
-                    .and_then(WorkspacePanel::agent)
-                    .is_some_and(AgentPanel::is_profile_bot)
-            })
+            .find(|(_, tab)| tab.layout.leaf(session_id).is_some())
     }
 
     pub fn set_agent_identity(
@@ -341,6 +336,15 @@ impl WorkspaceLayout {
         Ok(true)
     }
 
+    pub fn clear_detected_agent(&mut self, terminal: &str) -> Result<bool, String> {
+        let slot = self.agent_slot_mut(terminal)?;
+        if slot.as_ref().is_some_and(|agent| !agent.is_profile_bot()) {
+            *slot = None;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     fn agent_slot_mut(&mut self, terminal: &str) -> Result<&mut Option<AgentPanel>, String> {
         self.loose_tabs
             .iter_mut()
@@ -353,27 +357,27 @@ impl WorkspaceLayout {
             .ok_or_else(|| "Terminal panel is not in the layout".into())
     }
 
-    pub fn move_agent(
+    pub fn move_panel_to_worktree(
         &mut self,
         session_id: &str,
         project: &PathBuf,
         worktree: PathBuf,
     ) -> Result<(), String> {
         let (original_project, source) = self
-            .agent_location(session_id)
-            .ok_or("Bot panel is no longer open")?;
+            .terminal_location(session_id)
+            .ok_or("Terminal panel is not in the layout")?;
         if original_project.is_some_and(|root| root != project) {
-            return Err("Bot panel belongs to a different project".into());
+            return Err("Terminal panel belongs to a different project".into());
         }
         if source.worktree.as_ref() == Some(&worktree) {
-            return Err("Bot panel is already in this worktree".into());
+            return Err("Terminal panel is already in this worktree".into());
         }
         let source_id = source.id;
         let leaf = source
             .layout
             .leaf(session_id)
             .cloned()
-            .ok_or("Bot panel is no longer open")?;
+            .ok_or("Terminal panel is not in the layout")?;
         self.tabs_mut(Some(project))?;
         self.apply(WorkspaceCommand::ClosePanel {
             tab_id: source_id,

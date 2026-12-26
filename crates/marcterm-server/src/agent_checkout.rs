@@ -31,6 +31,9 @@ enum PanelReport {
     Activity {
         activity: ReportedActivity,
     },
+    Lifecycle {
+        lifecycle: ReportedLifecycle,
+    },
 }
 
 impl PanelReport {
@@ -46,6 +49,12 @@ impl PanelReport {
 enum ReportedActivity {
     Working,
     Stopped,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ReportedLifecycle {
+    Quit,
 }
 
 pub(crate) struct CheckoutSocket {
@@ -109,7 +118,7 @@ impl CheckoutSocket {
                                 ));
                             }
                             state
-                                .move_agent_to_checkout(&terminal, PathBuf::from(worktree))
+                                .move_panel_to_checkout(&terminal, PathBuf::from(worktree))
                                 .await?;
                             Ok("moved\n")
                         }
@@ -133,6 +142,15 @@ impl CheckoutSocket {
                             })
                             .await?;
                             Ok("activity-set\n")
+                        }
+                        PanelReport::Lifecycle {
+                            lifecycle: ReportedLifecycle::Quit,
+                        } => {
+                            SharedLayout::update_agent(&state, &terminal, |workspace| {
+                                workspace.clear_detected_agent(&terminal)
+                            })
+                            .await?;
+                            Ok("identity-cleared\n")
                         }
                     }
                 }
@@ -179,7 +197,7 @@ impl Drop for CheckoutChannel {
 }
 
 impl ServerState {
-    async fn move_agent_to_checkout(
+    async fn move_panel_to_checkout(
         &self,
         terminal: &str,
         reported: PathBuf,
@@ -193,12 +211,12 @@ impl ServerState {
         let _creation = self.session_creation.lock().await;
         self.ensure_running()?;
         if !self.find_session(terminal).await?.is_running() {
-            return Err(ApiError::bad_request("Bot terminal has exited"));
+            return Err(ApiError::bad_request("Terminal has exited"));
         }
         let workspace = self.layout.lock().await.workspace()?;
         let original_project = workspace
-            .agent_location(terminal)
-            .ok_or_else(|| ApiError::bad_request("Bot panel is no longer open"))?
+            .terminal_location(terminal)
+            .ok_or_else(|| ApiError::bad_request("Terminal panel is not in the layout"))?
             .0
             .cloned();
         let (project, worktree) = tokio::task::spawn_blocking(move || {
@@ -225,7 +243,7 @@ impl ServerState {
                 .is_some_and(|root| root != &project.root)
             {
                 return Err(ApiError::bad_request(
-                    "Bot panel belongs to a different project",
+                    "Terminal panel belongs to a different project",
                 ));
             }
             let canonical = Self::agent_worktree(&project.root, &reported)?;
@@ -239,6 +257,6 @@ impl ServerState {
         })
         .await
         .map_err(ApiError::internal)??;
-        SharedLayout::move_agent(self, terminal, &project, worktree).await
+        SharedLayout::move_panel_to_worktree(self, terminal, &project, worktree).await
     }
 }

@@ -57,7 +57,7 @@ The editor parses quoting into arguments. It does not expand environment variabl
 
 ## Pi reporting
 
-The extension source is `extensions/pi/marcterm-worktree.ts`. Configure its absolute path under `extensions` in the host user's `~/.pi/agent/settings.json`. The extension uses the private per-panel socket in `MARCTERM_CHECKOUT_SOCKET`, not a server API key. It can report titles and roles for regular terminals and profile bots on supported Unix hosts. Checkout moves are for profile bots. Reporting a checkout does not change Pi's working directory.
+The extension source is `extensions/pi/marcterm-worktree.ts`. Configure its absolute path under `extensions` in the host user's `~/.pi/agent/settings.json`. The extension uses the private per-panel socket in `MARCTERM_CHECKOUT_SOCKET`, not a server API key. It can report titles and roles for regular terminals and profile bots on supported Unix hosts. Both regular terminals and profile bots can report a checkout move, even without a title or role. Reporting a checkout does not change Pi's working directory.
 
 - `/marcterm-title Review the layout` sets only the task title.
 - `/marcterm-title --role reviewer Review the layout` sets both title and role.

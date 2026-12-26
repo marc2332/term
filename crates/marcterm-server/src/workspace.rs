@@ -305,7 +305,7 @@ impl SharedLayout {
         Ok(())
     }
 
-    pub(crate) async fn move_agent(
+    pub(crate) async fn move_panel_to_worktree(
         state: &ServerState,
         terminal: &str,
         project: &PathBuf,
@@ -315,7 +315,7 @@ impl SharedLayout {
         state.ensure_running()?;
         let mut workspace = layout.workspace()?;
         if workspace
-            .agent_location(terminal)
+            .terminal_location(terminal)
             .is_some_and(|(root, tab)| {
                 root == Some(project) && tab.worktree.as_ref() == Some(&worktree)
             })
@@ -323,7 +323,7 @@ impl SharedLayout {
             return Ok(());
         }
         workspace
-            .move_agent(terminal, project, worktree)
+            .move_panel_to_worktree(terminal, project, worktree)
             .map_err(ApiError::bad_request)?;
         workspace.validate().map_err(ApiError::bad_request)?;
         let mut candidate = layout.clone();

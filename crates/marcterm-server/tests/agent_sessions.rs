@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use axum::body::{Body, to_bytes};
@@ -176,11 +176,9 @@ fn git(directory: &Path, arguments: &[&str]) {
     );
 }
 
-#[tokio::test]
-async fn stale_source_and_archive_do_not_misplace_bot() {
-    let fixture = Fixture::new().await;
-    let root = fixture.directory.path().join("project");
-    let checkout = fixture.directory.path().join("checkout");
+fn create_checkouts(directory: &Path) -> (PathBuf, PathBuf) {
+    let root = directory.join("project");
+    let checkout = directory.join("checkout");
     std::fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(
@@ -208,6 +206,13 @@ async fn stale_source_and_archive_do_not_misplace_bot() {
             checkout.to_str().unwrap(),
         ],
     );
+    (root, checkout)
+}
+
+#[tokio::test]
+async fn stale_source_and_archive_do_not_misplace_bot() {
+    let fixture = Fixture::new().await;
+    let (root, checkout) = create_checkouts(fixture.directory.path());
 
     let (status, profile) = fixture
         .request(
@@ -282,8 +287,9 @@ async fn stale_source_and_archive_do_not_misplace_bot() {
 }
 
 #[tokio::test]
-async fn regular_terminal_can_report_identity_without_becoming_a_profile_bot() {
+async fn regular_terminal_can_move_and_report_identity_without_a_profile() {
     let fixture = Fixture::new().await;
+    let (root, checkout) = create_checkouts(fixture.directory.path());
     let executable = fixture.directory.path().join("reporting-shell");
     std::fs::write(&executable, "#!/bin/sh\nprintf '%s' \"$MARCTERM_CHECKOUT_SOCKET\" > socket.tmp\n/bin/mv socket.tmp socket\nexec /bin/sh\n").unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -296,7 +302,7 @@ async fn regular_terminal_can_report_identity_without_becoming_a_profile_bot() {
         .await;
     assert_eq!(status, StatusCode::CREATED, "{shell}");
     let tab_id = TabId::new();
-    let snapshot = json!({"projects": [], "loose_tabs": [{"id": tab_id, "layout": {"Leaf": {"session_id": shell["id"]}}}]});
+    let snapshot = json!({"projects": [{"root": root, "tabs": []}], "loose_tabs": [{"id": tab_id, "layout": {"Leaf": {"session_id": shell["id"]}}}]});
     let (status, _) = fixture
         .request(
             Method::PUT,
@@ -317,6 +323,32 @@ async fn regular_terminal_can_report_identity_without_becoming_a_profile_bot() {
     })
     .await
     .unwrap();
+
+    async fn report_panel(socket: &str, report: Value) -> String {
+        let mut stream = UnixStream::connect(socket).await.unwrap();
+        stream
+            .write_all(report.to_string().as_bytes())
+            .await
+            .unwrap();
+        stream.shutdown().await.unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        reply
+    }
+
+    assert_eq!(
+        report_panel(&socket, json!({"worktree": root})).await,
+        "moved\n"
+    );
+    let (_, document) = fixture
+        .request(Method::GET, "/api/workspace/layout", Value::Null)
+        .await;
+    assert_eq!(document["snapshot"]["loose_tabs"], json!([]));
+    let tab = &document["snapshot"]["projects"][0]["tabs"][0];
+    let moved_tab_id = tab["id"].clone();
+    assert_eq!(tab["worktree"], json!(root));
+    assert_eq!(tab["layout"]["Leaf"]["session_id"], shell["id"]);
+    assert!(tab["layout"]["Leaf"].get("agent").is_none());
 
     let mut previous_id = None;
     for (report, title, role) in [
@@ -342,21 +374,13 @@ async fn regular_terminal_can_report_identity_without_becoming_a_profile_bot() {
             None,
         ),
     ] {
-        let mut stream = UnixStream::connect(&socket).await.unwrap();
-        stream
-            .write_all(report.to_string().as_bytes())
-            .await
-            .unwrap();
-        stream.shutdown().await.unwrap();
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).await.unwrap();
-        assert_eq!(reply, "titled\n");
+        assert_eq!(report_panel(&socket, report).await, "titled\n");
         let (_, document) = fixture
             .request(Method::GET, "/api/workspace/layout", Value::Null)
             .await;
-        let tab = &document["snapshot"]["loose_tabs"][0];
+        let tab = &document["snapshot"]["projects"][0]["tabs"][0];
         let leaf = &tab["layout"]["Leaf"];
-        assert_eq!(tab["id"], json!(tab_id));
+        assert_eq!(tab["id"], moved_tab_id);
         assert_eq!(leaf["session_id"], shell["id"]);
         assert_eq!(leaf["agent"]["title"].as_str(), title);
         assert_eq!(leaf["agent"]["role"].as_str(), role);
@@ -367,7 +391,41 @@ async fn regular_terminal_can_report_identity_without_becoming_a_profile_bot() {
         }
         previous_id = Some(panel_id);
     }
-    assert_eq!(fixture.state.sessions.lock().await.len(), 1);
+    assert_eq!(
+        report_panel(&socket, json!({"worktree": checkout})).await,
+        "moved\n"
+    );
+    let (_, document) = fixture
+        .request(Method::GET, "/api/workspace/layout", Value::Null)
+        .await;
+    let tabs = document["snapshot"]["projects"][0]["tabs"]
+        .as_array()
+        .unwrap();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0]["worktree"], json!(checkout));
+    let leaf = &tabs[0]["layout"]["Leaf"];
+    assert_eq!(leaf["session_id"], shell["id"]);
+    assert_eq!(leaf["agent"]["panel_id"].as_str(), previous_id.as_deref());
+    assert_eq!(leaf["agent"]["title"], "Back to general work");
+
+    assert_eq!(
+        report_panel(&socket, json!({"lifecycle": "quit"})).await,
+        "identity-cleared\n"
+    );
+    let (status, document) = fixture
+        .request(Method::GET, "/api/workspace/layout", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let tab = &document["snapshot"]["projects"][0]["tabs"][0];
+    assert_eq!(tab["id"], tabs[0]["id"]);
+    assert_eq!(tab["worktree"], json!(checkout));
+    let leaf = &tab["layout"]["Leaf"];
+    assert_eq!(leaf["session_id"], shell["id"]);
+    assert!(leaf.get("agent").is_none());
+    let sessions = fixture.state.sessions.lock().await;
+    assert_eq!(sessions.len(), 1);
+    assert!(sessions[shell["id"].as_str().unwrap()].is_running());
+    drop(sessions);
     fixture.state.shutdown().await;
 }
 

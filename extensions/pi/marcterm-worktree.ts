@@ -6,7 +6,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 type Activity = "working" | "stopped";
 const roles = ["builder", "researcher", "watcher", "reviewer"] as const;
 type Role = typeof roles[number];
-type PanelReport = { worktree: string } | { title?: string; role?: Role | null } | { activity: Activity };
+type PanelReport = { worktree: string } | { title?: string; role?: Role | null } | { activity: Activity } | { lifecycle: "quit" };
 
 async function sendReport(socketPath: string, report: PanelReport, expected: string, signal?: AbortSignal) {
   const payload = JSON.stringify(report);
@@ -73,6 +73,12 @@ export default async function (pi: ExtensionAPI) {
     if (!working) return;
     working = false;
     sendActivity("stopped");
+  });
+
+  pi.on("session_shutdown", async (event) => {
+    if (event.reason !== "quit") return;
+    await sendReport(socketPath, { lifecycle: "quit" }, "identity-cleared\n", AbortSignal.timeout(1000))
+      .catch(() => {});
   });
 
   const { Type } = await import("typebox").catch(() => import("@sinclair/typebox"));
