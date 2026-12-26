@@ -213,7 +213,8 @@ impl ServerState {
         let profile = profiles.swap_remove(index);
         let agent = AgentPanel {
             panel_id: request.panel_id,
-            profile: profile.summary(),
+            profile: Some(profile.summary()),
+            role: None,
             title: None,
             activity: None,
         };

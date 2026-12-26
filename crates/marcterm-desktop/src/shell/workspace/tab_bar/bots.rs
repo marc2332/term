@@ -4,7 +4,7 @@ use freya::icons::lucide;
 use freya::prelude::*;
 use freya::radio::*;
 use freya::router::RouterContext;
-use marcterm_protocol::{AgentActivity, AgentIcon, AgentProfileSummary};
+use marcterm_protocol::{AgentActivity, AgentCatalog, AgentIcon, AgentProfileSummary};
 use marcterm_ui::state::{
     AppAction, AppChannel, AppState, AppStation, BotRun, BotState, Tab, TabId,
 };
@@ -48,8 +48,7 @@ pub(super) enum BotRow {
         parent_index: usize,
         panel_index: usize,
         title: String,
-        profile_id: TabId,
-        saved_icon: Option<BotIcon>,
+        icon: Option<BotIcon>,
         progress: Option<ProgressReport>,
         activity: Option<AgentActivity>,
         active: bool,
@@ -88,18 +87,23 @@ impl BotRow {
         }
         let mut known: HashSet<_> = groups.iter().map(|(profile, _)| profile.id).collect();
         let mut children: HashMap<_, Vec<_>> = HashMap::new();
-        for tab in state.tabs.iter().filter(|tab| tab.project.is_none()) {
+        for tab in state
+            .tabs
+            .iter()
+            .filter(|tab| tab.project.is_none() && tab.is_standalone_bot())
+        {
             let Some(agent) = tab.panels.agent() else {
                 continue;
             };
-            if known.insert(agent.profile.id) {
-                groups.push((agent.profile.clone(), false));
+            let Some(profile) = &agent.profile else {
+                continue;
+            };
+            if known.insert(profile.id) {
+                groups.push((profile.clone(), false));
             }
-            children
-                .entry(agent.profile.id)
-                .or_default()
-                .push((tab, agent));
+            children.entry(profile.id).or_default().push((tab, agent));
         }
+        let catalog = catalog.as_ref().and_then(|result| result.as_ref().ok());
         let runs = &state.bots.runs;
         let active_tab = state.active_tab().map(|tab| tab.id);
         for (parent_index, (profile, available)) in groups.into_iter().enumerate() {
@@ -131,9 +135,8 @@ impl BotRow {
                     panel_id: agent.panel_id,
                     parent_index,
                     panel_index,
-                    title: agent.display_title().to_owned(),
-                    profile_id: agent.profile.id,
-                    saved_icon: BotIcon::for_profile(&agent.profile),
+                    title: agent.display_title_with_catalog(catalog).to_owned(),
+                    icon: BotIcon::for_agent(agent, catalog),
                     progress: tab.panel_progress(tab.active_panel),
                     activity: agent.activity,
                     active: active_tab == Some(tab.id),
@@ -144,12 +147,13 @@ impl BotRow {
         }
     }
 
-    pub fn append_worktree(
+    pub fn append_panels(
         items: &mut Vec<SidebarItem>,
         tab: &Tab,
         parent_index: usize,
         active: bool,
         grouped: bool,
+        catalog: Option<&AgentCatalog>,
     ) {
         let mut panel_index = 0;
         tab.panels.visit_leaves(&mut |leaf, panel, _| {
@@ -160,9 +164,8 @@ impl BotRow {
                 panel_id: agent.panel_id,
                 parent_index,
                 panel_index,
-                title: agent.display_title().to_owned(),
-                profile_id: agent.profile.id,
-                saved_icon: BotIcon::for_profile(&agent.profile),
+                title: agent.display_title_with_catalog(catalog).to_owned(),
+                icon: BotIcon::for_agent(agent, catalog),
                 progress: tab.panel_progress(panel),
                 activity: agent.activity,
                 active: active && tab.active_panel == panel,
@@ -254,7 +257,8 @@ impl Component for BotRow {
                         !expanded,
                         false,
                         Some(
-                            profile_icon(BotIcon::new(AgentIcon::Robot, None))
+                            BotIcon::new(AgentIcon::Robot, None)
+                                .svg()
                                 .width(Size::px(14.))
                                 .height(Size::px(14.))
                                 .stroke((150, 150, 150)),
@@ -352,8 +356,7 @@ impl Component for BotRow {
                 tab,
                 panel,
                 title,
-                profile_id,
-                saved_icon,
+                icon,
                 progress,
                 activity,
                 active,
@@ -398,13 +401,6 @@ impl Component for BotRow {
                 };
 
                 let state = bots.read();
-                let icon = state
-                    .bots
-                    .catalog
-                    .as_ref()
-                    .and_then(|result| result.as_ref().ok())
-                    .and_then(|catalog| catalog.profile(profile_id))
-                    .map_or(saved_icon, BotIcon::for_profile);
                 let activity = activity.filter(|_| !radio.read().exited_panels.contains(&panel));
                 let indicator = match activity {
                     Some(AgentActivity::Stopped(id)) => {
@@ -470,6 +466,7 @@ impl Component for BotRow {
                     height,
                     indent: 0.,
                     active,
+                    muted_background: false,
                     on_press: on_select.into(),
                     open_menu: open_menu.into(),
                 }

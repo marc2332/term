@@ -46,6 +46,10 @@ pub enum PanelNode {
 }
 
 impl PanelNode {
+    pub fn is_split(&self) -> bool {
+        !matches!(self, Self::Leaf(..))
+    }
+
     pub fn new_leaf(
         cwd: Option<PathBuf>,
         backend: Rc<WorkspaceBackend>,

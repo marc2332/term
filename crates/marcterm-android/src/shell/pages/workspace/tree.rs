@@ -173,26 +173,22 @@ impl SessionRow {
                     });
                 }
             }
-            rows.extend(state.tabs.iter().filter_map(|tab| {
-                (tab.project == Some(project.id) && !worktree_tabs.contains(&tab.id)).then_some(
-                    Self::Tab {
-                        id: tab.id,
-                        indented: true,
-                    },
-                )
-            }));
+            for tab in state
+                .tabs
+                .iter()
+                .filter(|tab| tab.project == Some(project.id) && !worktree_tabs.contains(&tab.id))
+            {
+                Self::append_terminal(&mut rows, tab, true, catalog);
+            }
         }
 
         rows.push(Self::Terminals);
         let loose_start = rows.len();
-        rows.extend(state.tabs.iter().filter_map(|tab| {
-            (tab.project.is_none_or(|id| state.project(id).is_none())
-                && tab.panels.agent().is_none())
-            .then_some(Self::Tab {
-                id: tab.id,
-                indented: false,
-            })
-        }));
+        for tab in state.tabs.iter().filter(|tab| {
+            tab.project.is_none_or(|id| state.project(id).is_none()) && !tab.is_standalone_bot()
+        }) {
+            Self::append_terminal(&mut rows, tab, false, catalog);
+        }
         if rows.len() == loose_start {
             rows.push(Self::Message(if state.tabs.is_empty() {
                 "No open terminals."
@@ -203,24 +199,35 @@ impl SessionRow {
         rows
     }
 
+    fn append_terminal(
+        rows: &mut Vec<Self>,
+        tab: &Tab,
+        indented: bool,
+        catalog: Option<&AgentCatalog>,
+    ) {
+        rows.push(Self::Tab {
+            id: tab.id,
+            indented,
+        });
+        if tab.panels.is_split() {
+            tab.panels.visit_leaves(&mut |leaf, _, _| {
+                if let Some(agent) = leaf.agent() {
+                    rows.push(Self::bot_panel(agent, catalog));
+                }
+            });
+        }
+    }
+
     fn bot_panel(agent: &AgentPanel, catalog: Option<&AgentCatalog>) -> Self {
-        let profile = catalog
-            .and_then(|catalog| catalog.profile(agent.profile.id))
-            .unwrap_or(&agent.profile);
         Self::BotPanel {
             id: agent.panel_id,
-            title: agent.display_title().to_owned(),
-            icon: BotIcon::for_profile(profile),
+            title: agent.display_title_with_catalog(catalog).to_owned(),
+            icon: BotIcon::for_agent(agent, catalog),
         }
     }
 
     fn bot_row(title: &str, icon: Option<BotIcon>) -> WorkspaceRow {
-        WorkspaceRow::new(
-            title,
-            rect().maybe_child(
-                icon.map(|icon| icon.svg().width(Size::px(18.)).height(Size::px(18.))),
-            ),
-        )
+        WorkspaceRow::new(title, rect().maybe_child(icon.map(|icon| icon.badge(18.))))
     }
 
     fn append_standalone_bots(
@@ -230,15 +237,22 @@ impl SessionRow {
     ) {
         let mut indices = HashMap::new();
         let mut groups = Vec::<(_, Vec<Self>)>::new();
-        for tab in state.tabs.iter().filter(|tab| tab.project.is_none()) {
+        for tab in state
+            .tabs
+            .iter()
+            .filter(|tab| tab.project.is_none() && tab.is_standalone_bot())
+        {
             let Some(agent) = tab.panels.agent() else {
                 continue;
             };
-            let index = *indices.entry(agent.profile.id).or_insert_with(|| {
+            let Some(saved_profile) = &agent.profile else {
+                continue;
+            };
+            let index = *indices.entry(saved_profile.id).or_insert_with(|| {
                 let index = groups.len();
                 let profile = catalog
-                    .and_then(|catalog| catalog.profile(agent.profile.id))
-                    .unwrap_or(&agent.profile);
+                    .and_then(|catalog| catalog.profile(saved_profile.id))
+                    .unwrap_or(saved_profile);
                 groups.push((profile, Vec::new()));
                 index
             });
@@ -279,6 +293,7 @@ impl Component for SessionRow {
 
     fn render(&self) -> impl IntoElement {
         let mut radio = use_radio(AppChannel::Tabs);
+        let bots = use_radio(AppChannel::Bots);
         let state = radio.read();
         let active = state.active_tab().map(|tab| tab.id);
         let theme = use_theme();
@@ -434,9 +449,15 @@ impl Component for SessionRow {
                     .into_element(),
                 )
             }
-            Self::Tab { id, .. } => state
-                .tab(*id)
-                .map(|tab| SessionEntry::for_tab(tab, active).into_element()),
+            Self::Tab { id, .. } => state.tab(*id).map(|tab| {
+                let bots = bots.read();
+                let catalog = bots
+                    .bots
+                    .catalog
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok());
+                SessionEntry::for_tab(tab, active, catalog).into_element()
+            }),
         };
 
         rect()
@@ -462,10 +483,10 @@ struct SessionEntry {
 }
 
 impl SessionEntry {
-    fn for_tab(tab: &Tab, active: Option<TabId>) -> Self {
+    fn for_tab(tab: &Tab, active: Option<TabId>, catalog: Option<&AgentCatalog>) -> Self {
         Self {
             active: active == Some(tab.id),
-            row: WorkspaceRow::for_tab(tab),
+            row: WorkspaceRow::for_tab(tab, catalog),
             target: EntryTarget::Tab {
                 id: tab.id,
                 worktree: tab.worktree.is_some(),

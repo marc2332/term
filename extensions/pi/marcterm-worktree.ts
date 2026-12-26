@@ -4,7 +4,9 @@ import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type Activity = "working" | "stopped";
-type PanelReport = { worktree: string } | { title: string } | { activity: Activity };
+const roles = ["builder", "researcher", "watcher", "reviewer"] as const;
+type Role = typeof roles[number];
+type PanelReport = { worktree: string } | { title?: string; role?: Role | null } | { activity: Activity };
 
 async function sendReport(socketPath: string, report: PanelReport, expected: string, signal?: AbortSignal) {
   const payload = JSON.stringify(report);
@@ -41,11 +43,14 @@ async function reportCheckout(socketPath: string, cwd: string, path: string, sig
   return `Marcterm filed this live panel under ${checkout}. Pi's working directory was not changed.`;
 }
 
-async function reportTitle(socketPath: string, title: string, signal?: AbortSignal) {
-  const summary = title.trim();
-  if (!summary) throw new Error("Enter a short task title.");
-  await sendReport(socketPath, { title: summary }, "titled\n", signal);
-  return `Marcterm panel title set to ${summary}.`;
+async function reportIdentity(socketPath: string, title?: string, role?: Role | null, signal?: AbortSignal) {
+  const summary = title?.trim();
+  if (title !== undefined && !summary) throw new Error("Enter a short task title.");
+  if (summary === undefined && role === undefined) throw new Error("Provide a title or role.");
+  await sendReport(socketPath, { title: summary, role }, "titled\n", signal);
+  const titleMessage = summary === undefined ? undefined : `Marcterm panel title set to ${summary}.`;
+  const roleMessage = role === undefined ? undefined : role === null ? "Marcterm display role cleared." : `Marcterm display role set to ${role}.`;
+  return [titleMessage, roleMessage].filter(Boolean).join(" ");
 }
 
 export default async function (pi: ExtensionAPI) {
@@ -83,10 +88,17 @@ export default async function (pi: ExtensionAPI) {
     },
   });
   pi.registerCommand("marcterm-title", {
-    description: "Set a short title for this Marcterm panel",
+    description: "Set a title, a display role with --role <builder|researcher|watcher|reviewer|none>, or both",
     async handler(args, ctx) {
       try {
-        ctx.ui.notify(await reportTitle(socketPath, args), "info");
+        const [roleFlag, name, ...title] = args.trim().split(/\s+/u);
+        if (roleFlag !== "--role") {
+          ctx.ui.notify(await reportIdentity(socketPath, args), "info");
+          return;
+        }
+        const role = name === "none" ? null : roles.find(candidate => candidate === name);
+        if (role === undefined) throw new Error("Choose builder, researcher, watcher, reviewer, or none.");
+        ctx.ui.notify(await reportIdentity(socketPath, title.length ? title.join(" ") : undefined, role), "info");
       } catch (error) {
         ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
       }
@@ -94,13 +106,20 @@ export default async function (pi: ExtensionAPI) {
   });
   pi.registerTool({
     name: "marcterm_set_title",
-    label: "Set Marcterm title",
-    description: "Set a short task summary for this Marcterm panel. Use once the user's task is clear, and again only if the task changes. Use 3 to 7 plain words with no secrets, paths, or bot name. Do not ask for confirmation.",
-    promptSnippet: "Set a short task summary title for the current Marcterm panel",
+    label: "Set Marcterm title or role",
+    description: "Set the task title, display role, or both for this Marcterm panel. Use a short title with no secrets, paths, or bot name. Omit the title to leave it unchanged. Do not ask for confirmation.",
+    promptSnippet: "Set the current Marcterm panel's task title or display role",
     promptGuidelines: ["Use marcterm_set_title once the user's task is clear. Update it only when the task changes."],
-    parameters: Type.Object({ title: Type.String({ description: "Short task title, for example Fix split focus" }) }),
+    parameters: Type.Object({
+      title: Type.Optional(Type.String({ description: "Short task title, for example Fix split focus. Omit to keep the current title." })),
+      role: Type.Optional(Type.Union([
+        ...roles.map(role => Type.Literal(role)),
+        Type.Null(),
+      ], { description: "Display role when taking on that kind of work. Omit to keep the current role, or use null to clear it." })),
+    }),
     async execute(_id, args, signal) {
-      const message = await reportTitle(socketPath, args.title, signal);
+      const message = await reportIdentity(socketPath, args.title, args.role, signal);
+      if (working) sendActivity("working");
       return { content: [{ type: "text", text: message }], details: {} };
     },
   });

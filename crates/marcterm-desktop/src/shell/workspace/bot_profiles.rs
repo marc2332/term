@@ -9,10 +9,8 @@ use marcterm_ui::state::{AppChannel, AppStation, BotEditorRequest, BotState, Tab
 
 pub(super) const PROFILE_ICON_SIZE: f32 = 15.;
 
-pub(super) fn profile_icon(icon: BotIcon) -> SvgViewer {
-    icon.svg()
-        .width(Size::px(PROFILE_ICON_SIZE))
-        .height(Size::px(PROFILE_ICON_SIZE))
+pub(super) fn profile_icon(icon: BotIcon) -> Rect {
+    icon.badge(PROFILE_ICON_SIZE)
 }
 
 pub(super) fn profile_label(profile: &AgentProfileSummary) -> Rect {
@@ -103,7 +101,7 @@ impl BotEditor {
                             .width(Size::px(15.))
                             .height(Size::px(15.))
                             .corner_radius(8.)
-                            .background(BotIcon::stroke(choice))
+                            .background(BotIcon::swatch(choice))
                             .a11y_alt(format!("{name} icon color")),
                     )
             }))
@@ -226,18 +224,19 @@ impl Component for BotEditor {
             .map(|device| device.profile.name.clone())
             .unwrap_or_default();
         let title = if remove {
-            "Remove bot"
+            format!("Remove bot · {host}")
         } else if initial.is_some() {
-            "Edit bot"
+            "Edit Bot".to_owned()
         } else {
-            "Add bot"
+            format!("Add bot · {host}")
         };
+        let section_title = |text| label().text(text).margin((8., 0., 0., 0.));
         let selected_icon = *icon.read();
         let selected_color = *icon_color.read();
         let active = theme.read().color(ColorRole::Active);
         Popup::new()
             .on_close_request(on_close_request)
-            .child(PopupTitle::new(format!("{title} · {host}")))
+            .child(PopupTitle::new(title))
             .child(
                 PopupContent::new().child(
                     rect()
@@ -254,7 +253,7 @@ impl Component for BotEditor {
                                         .placeholder("Bot name")
                                         .auto_focus(true),
                                 )
-                                .child("Icon")
+                                .child(section_title("Icon"))
                                 .child(
                                     rect()
                                         .width(Size::fill())
@@ -292,14 +291,12 @@ impl Component for BotEditor {
                                 .maybe(
                                     selected_icon.is_some_and(AgentIcon::supports_color),
                                     |content| {
-                                        content.child("Icon color").child(Self::icon_colors(
-                                            icon_color,
-                                            selected_color,
-                                            active,
-                                        ))
+                                        content.child(section_title("Icon color")).child(
+                                            Self::icon_colors(icon_color, selected_color, active),
+                                        )
                                     },
                                 )
-                                .child("Command")
+                                .child(section_title("Command"))
                                 .child(
                                     Input::new(command)
                                         .width(Size::fill())

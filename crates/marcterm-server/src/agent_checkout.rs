@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use marcterm_projects::detect_project;
-use marcterm_protocol::{AgentActivity, TabId};
-use serde::Deserialize;
+use marcterm_protocol::{AgentActivity, AgentRole, TabId};
+use serde::{Deserialize, Deserializer};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -20,9 +20,25 @@ const MAX_REPORT_BYTES: usize = 4096;
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum PanelReport {
-    Checkout { worktree: String },
-    Title { title: String },
-    Activity { activity: ReportedActivity },
+    Checkout {
+        worktree: String,
+    },
+    Title {
+        title: Option<String>,
+        #[serde(default, deserialize_with = "PanelReport::deserialize_role")]
+        role: Option<Option<AgentRole>>,
+    },
+    Activity {
+        activity: ReportedActivity,
+    },
+}
+
+impl PanelReport {
+    fn deserialize_role<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Option<AgentRole>>, D::Error> {
+        Option::<AgentRole>::deserialize(deserializer).map(Some)
+    }
 }
 
 #[derive(Deserialize)]
@@ -97,9 +113,12 @@ impl CheckoutSocket {
                                 .await?;
                             Ok("moved\n")
                         }
-                        PanelReport::Title { title } => {
+                        PanelReport::Title { title, role } => {
+                            if title.is_none() && role.is_none() {
+                                return Err(ApiError::bad_request("Provide a title or role"));
+                            }
                             SharedLayout::update_agent(&state, &terminal, |workspace| {
-                                workspace.set_agent_title(&terminal, title)
+                                workspace.set_agent_identity(&terminal, title, role)
                             })
                             .await?;
                             Ok("titled\n")

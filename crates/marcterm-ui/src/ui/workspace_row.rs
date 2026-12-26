@@ -3,10 +3,11 @@ use std::time::Duration;
 use freya::icons::lucide;
 use freya::prelude::*;
 use marcterm_projects::{DiffStats, PullRequestInfo, PullRequestStatus, Worktree};
+use marcterm_protocol::AgentCatalog;
 use rio_vt::event::ProgressReport;
 
-use crate::TerminalProgress;
 use crate::state::Tab;
+use crate::{BotIcon, TerminalProgress};
 
 /// Shared row content. The shell supplies the button, selection styling, and gestures.
 #[derive(PartialEq, Clone)]
@@ -43,8 +44,17 @@ impl WorkspaceRow {
         }
     }
 
-    pub fn for_tab(tab: &Tab) -> Self {
-        Self::new(tab.display_title(), tab.program_icon())
+    pub fn for_tab(tab: &Tab, catalog: Option<&AgentCatalog>) -> Self {
+        let icon = tab
+            .panels
+            .agent()
+            .filter(|agent| !agent.is_profile_bot())
+            .and_then(|agent| BotIcon::for_agent(agent, catalog))
+            .map_or_else(
+                || tab.program_icon().into_element(),
+                |icon| icon.badge(15.).into_element(),
+            );
+        Self::new(tab.display_title_with_catalog(catalog), icon)
             .age(Some(tab.last_output.elapsed()))
             .progress(tab.progress())
     }
@@ -206,18 +216,28 @@ impl ComponentOwned for WorkspaceRow {
         });
         let on_sized =
             move |event: Event<SizedEventData>| width.set_if_modified(event.area.width());
-        let muted_color = self
-            .muted_title
-            .then(|| theme.read().color(ColorRole::TextPlaceholder));
+        let muted_color = self.muted_title.then(|| {
+            theme.read().color(if desktop_worktree {
+                ColorRole::TextSecondary
+            } else {
+                ColorRole::TextPlaceholder
+            })
+        });
 
         let title = self.title_editor.unwrap_or_else(|| {
             if let Some(prefix) = self.title_prefix {
+                let mut prefix_span =
+                    Span::new(self.title[..prefix].to_owned()).font_weight(FontWeight::BOLD);
+                if desktop_worktree {
+                    prefix_span = prefix_span.color(theme.read().color(ColorRole::TextPlaceholder));
+                }
+
                 paragraph()
                     .font_size(Self::WORKTREE_TITLE_SIZE)
                     .width(Size::flex(1.))
                     .max_lines(1)
                     .text_overflow(TextOverflow::Ellipsis)
-                    .span(Span::new(self.title[..prefix].to_owned()).font_weight(FontWeight::BOLD))
+                    .span(prefix_span)
                     .span(self.title[prefix..].to_owned())
                     .map(muted_color, |el, color| el.color(color))
                     .into_element()
@@ -283,18 +303,22 @@ impl ComponentOwned for WorkspaceRow {
                                 .content(Content::flex())
                                 .cross_align(Alignment::Center)
                                 .spacing(6.)
-                                .child(
-                                    label()
-                                        .text(format!("+{}", diff.added))
-                                        .caption()
-                                        .color((108, 203, 129)),
-                                )
-                                .child(
-                                    label()
-                                        .text(format!("−{}", diff.removed))
-                                        .caption()
-                                        .color((240, 113, 120)),
-                                ),
+                                .maybe(!desktop_worktree || diff.added > 0, |row| {
+                                    row.child(
+                                        label()
+                                            .text(format!("+{}", diff.added))
+                                            .caption()
+                                            .color((108, 203, 129)),
+                                    )
+                                })
+                                .maybe(!desktop_worktree || diff.removed > 0, |row| {
+                                    row.child(
+                                        label()
+                                            .text(format!("−{}", diff.removed))
+                                            .caption()
+                                            .color((240, 113, 120)),
+                                    )
+                                }),
                         )
                     }),
             )

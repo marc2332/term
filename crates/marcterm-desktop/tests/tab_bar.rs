@@ -13,7 +13,10 @@ use futures::executor::block_on;
 use marcterm_client::Connection;
 use marcterm_desktop::shell::DesktopShell;
 use marcterm_projects::{DiffStats, ProjectInfo, PullRequestInfo, PullRequestStatus, Worktree};
-use marcterm_protocol::{AgentIcon, AgentIconColor, AgentProfileDraft};
+use marcterm_protocol::{
+    AgentIcon, AgentIconColor, AgentPanel, AgentProfileDraft, AgentRole, TabId, WorkspaceCommand,
+    WorkspacePanel, WorkspaceTab,
+};
 use marcterm_secrets::Secrets;
 use marcterm_server::api::{ServerState, router};
 use marcterm_server::auth::{Auth, random_id};
@@ -566,11 +569,11 @@ fn worktree_agent_standalone_run_can_be_reselected_and_closed_from_sidebar() {
     sidebar.click_action(run);
     sidebar.open_menu(sidebar.label_point("Reviewer"));
     sidebar.click_label("Edit bot");
-    sidebar.wait_for(|sidebar| sidebar.label_exists("Edit bot · Archive server"));
+    sidebar.wait_for(|sidebar| sidebar.label_exists("Edit Bot"));
     sidebar.click_action("Claude Code");
     sidebar.click_label("Save");
     sidebar.wait_for(|sidebar| {
-        !sidebar.label_exists("Edit bot · Archive server") && run_has_icon(sidebar, "Claude Code")
+        !sidebar.label_exists("Edit Bot") && run_has_icon(sidebar, "Claude Code")
     });
     assert!(!run_has_icon(&sidebar, "Shield"));
     fixture.runtime.block_on(async {
@@ -772,6 +775,104 @@ fn worktree_agent_checkout_moves_the_same_live_panel_without_confirmation() {
         assert!(std::sync::Arc::ptr_eq(&terminal, &sessions[&terminal.id]));
         assert!(terminal.is_running());
     });
+}
+
+#[test]
+fn detected_agent_matches_host_profile_and_can_split() {
+    let fixture = ArchiveFixture::new();
+    let _runtime_guard = fixture.runtime.enter();
+    fixture.runtime.block_on(async {
+        let connection = Connection::connect(&fixture.endpoint, &fixture.api_key, None)
+            .await
+            .unwrap();
+        connection
+            .create_agent_profile(&AgentProfileDraft {
+                name: "rEsEaRcHeR".into(),
+                icon: Some(AgentIcon::OpenCode),
+                icon_color: None,
+                executable: "/bin/sh".into(),
+                args: vec![],
+            })
+            .await
+            .unwrap();
+        let terminal = connection.create_session(None).await.unwrap();
+        connection
+            .control()
+            .await
+            .send_workspace_command(WorkspaceCommand::OpenTab {
+                project: None,
+                tab: WorkspaceTab {
+                    id: TabId::new(),
+                    custom_title: None,
+                    group: None,
+                    worktree: None,
+                    active_leaf: 0,
+                    layout: WorkspacePanel::Leaf {
+                        cwd: None,
+                        session_id: terminal.id,
+                        agent: Some(AgentPanel {
+                            panel_id: TabId::new(),
+                            profile: None,
+                            title: None,
+                            role: Some(AgentRole::Researcher),
+                            activity: None,
+                        }),
+                    },
+                },
+            })
+            .await
+            .unwrap();
+    });
+    let mut sidebar = fixture.launch();
+    let detected_row = |sidebar: &Sidebar| {
+        sidebar
+            .0
+            .find_many(|node, element| {
+                Label::try_downcast(element)
+                    .filter(|label| label.text == "rEsEaRcHeR" && node.is_visible())
+                    .map(|_| node.layout().area.center().to_f64())
+            })
+            .into_iter()
+            .max_by(|first, second| first.y.total_cmp(&second.y))
+    };
+    sidebar.wait_for(|sidebar| {
+        detected_row(sidebar).is_some_and(|row| {
+            sidebar
+                .0
+                .find(|node, element| {
+                    (element.accessibility().builder.label() == Some("OpenCode")
+                        && (node.layout().area.center().to_f64().y - row.y).abs() <= 2.)
+                        .then_some(())
+                })
+                .is_some()
+        }) && sidebar
+            .0
+            .find_many(|_, element| {
+                Label::try_downcast(element)
+                    .filter(|label| label.text == "rEsEaRcHeR")
+                    .map(|_| ())
+            })
+            .len()
+            == 2
+    });
+    assert!(!sidebar.action_exists("Bot session: rEsEaRcHeR"));
+    sidebar.0.click_at(detected_row(&sidebar).unwrap());
+    let before = fixture
+        .runtime
+        .block_on(async { fixture.state.sessions.lock().await.len() });
+    sidebar.0.send_event(PlatformEvent::Keyboard {
+        name: KeyboardEventName::KeyDown,
+        key: Key::Character("=".into()),
+        code: Code::Equal,
+        modifiers: Modifiers::ALT,
+    });
+    sidebar.wait_for(|_| {
+        fixture
+            .runtime
+            .block_on(async { fixture.state.sessions.lock().await.len() })
+            == before + 1
+    });
+    assert!(!sidebar.action_exists("Split Right chooser"));
 }
 
 #[test]
@@ -1040,11 +1141,11 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
     }
     sidebar.open_menu(sidebar.label_point("Builder"));
     sidebar.click_label("Edit bot");
-    sidebar.wait_for(|sidebar| sidebar.label_exists("Edit bot · Archive server"));
+    sidebar.wait_for(|sidebar| sidebar.label_exists("Edit Bot"));
     sidebar.click_action("Pi Agent");
     sidebar.click_label("Save");
     sidebar.wait_for(|sidebar| {
-        if sidebar.label_exists("Edit bot · Archive server") {
+        if sidebar.label_exists("Edit Bot") {
             return false;
         }
         let panel = bot_row(sidebar, "Builder");
@@ -1186,9 +1287,9 @@ fn worktree_agent_saves_a_multiline_command_as_literal_arguments_without_launchi
     assert!(!sidebar.label_exists("Edit bot"));
     sidebar.open_menu(sidebar.label_point("Reviewer"));
     sidebar.click_label("Edit bot");
-    sidebar.wait_for(|sidebar| sidebar.label_exists("Edit bot · Archive server"));
+    sidebar.wait_for(|sidebar| sidebar.label_exists("Edit Bot"));
     sidebar.click_label("Save");
-    sidebar.wait_for(|sidebar| !sidebar.label_exists("Edit bot · Archive server"));
+    sidebar.wait_for(|sidebar| !sidebar.label_exists("Edit Bot"));
 
     fixture.runtime.block_on(async {
         let connection = Connection::connect(&fixture.endpoint, &fixture.api_key, None)
@@ -1226,11 +1327,10 @@ fn desktop_sidebar_places_git_diff_under_the_worktree_name() {
     let title = sidebar.worktree_area("three");
     let age = sidebar.label_area("3w");
     let added = sidebar.label_area("+1");
-    let removed = sidebar.label_area("−0");
     assert!((age.center().y - title.center().y).abs() <= 2.);
     assert!(age.min_x() >= title.max_x());
     assert!(added.min_y() >= title.max_y());
-    assert_eq!(removed.min_y(), added.min_y());
+    assert!(!sidebar.label_exists("−0"));
     assert!(added.max_y() < sidebar.worktree_area("six").min_y());
 }
 

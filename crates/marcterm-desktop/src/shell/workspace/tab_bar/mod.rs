@@ -1,3 +1,4 @@
+use marcterm_ui::BotIcon;
 mod actions;
 mod bots;
 mod branches;
@@ -34,7 +35,7 @@ use marcterm_ui::workspace::current_backend;
 
 pub(crate) use crate::shell::workspace::tab_bar::drag::drag_preview;
 
-const LEADING_INSET: f32 = 6.;
+const LEADING_INSET: f32 = 3.;
 const TRAILING_INSET: f32 = 6.;
 
 #[derive(PartialEq, Clone, Copy)]
@@ -67,11 +68,22 @@ impl Component for TabBar {
                 .map(|(i, id)| (id, i))
                 .collect();
             let active_id = state.active_tab().map(|t| t.id);
+            let bot_state = bots.read();
+            let catalog = bot_state
+                .bots
+                .catalog
+                .as_ref()
+                .and_then(|result| result.as_ref().ok());
             let tab_button = |tab: &Tab, in_group: bool| TabButton {
                 tab_id: tab.id,
                 index: index_of.get(&tab.id).copied().unwrap_or(0),
-                title: tab.display_title().to_string(),
+                title: tab.display_title_with_catalog(catalog).to_owned(),
                 program_icon: tab.program_icon(),
+                agent_icon: tab
+                    .panels
+                    .agent()
+                    .filter(|agent| !agent.is_profile_bot())
+                    .and_then(|agent| BotIcon::for_agent(agent, catalog)),
                 progress: tab.progress(),
                 custom_title: tab.custom_title.clone().unwrap_or_default(),
                 is_active: active_id == Some(tab.id),
@@ -190,7 +202,7 @@ impl Component for TabBar {
                 state
                     .tabs
                     .iter()
-                    .filter(|tab| tab.project.is_none() && tab.panels.agent().is_none())
+                    .filter(|tab| tab.project.is_none() && !tab.is_standalone_bot())
                     .collect(),
                 None,
             );
@@ -200,7 +212,7 @@ impl Component for TabBar {
             items.extend(loose);
             let mut rows = Vec::new();
             if !sidebar_collapsed {
-                BotRow::append_catalog(&mut rows, &bots.read());
+                BotRow::append_catalog(&mut rows, &bot_state);
             }
             for item in items {
                 let tab = match &item {
@@ -208,16 +220,21 @@ impl Component for TabBar {
                         .tab
                         .and_then(|tab| state.tab(tab.id))
                         .map(|tab| (tab, row.index, row.in_group)),
+                    SidebarItem::Tab(row) => state
+                        .tab(row.tab_id)
+                        .filter(|tab| tab.panels.is_split())
+                        .map(|tab| (tab, row.index, row.in_group)),
                     _ => None,
                 };
                 rows.push(item);
                 if !sidebar_collapsed && let Some((tab, index, grouped)) = tab {
-                    BotRow::append_worktree(
+                    BotRow::append_panels(
                         &mut rows,
                         tab,
                         index,
                         active_id == Some(tab.id),
                         grouped,
+                        catalog,
                     );
                 }
             }

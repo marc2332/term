@@ -110,6 +110,15 @@ impl AgentCatalog {
     pub fn profile(&self, id: TabId) -> Option<&AgentProfileSummary> {
         self.profiles.iter().find(|profile| profile.id == id)
     }
+
+    pub fn profile_for_role(&self, role: AgentRole) -> Option<&AgentProfileSummary> {
+        let mut matches = self
+            .profiles
+            .iter()
+            .filter(|profile| profile.name.eq_ignore_ascii_case(role.name()));
+        let profile = matches.next()?;
+        matches.next().is_none().then_some(profile)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -119,10 +128,42 @@ pub enum AgentActivity {
     Stopped(TabId),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentRole {
+    Builder,
+    Researcher,
+    Watcher,
+    Reviewer,
+}
+
+impl AgentRole {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Builder => "Builder",
+            Self::Researcher => "Researcher",
+            Self::Watcher => "Watcher",
+            Self::Reviewer => "Reviewer",
+        }
+    }
+
+    pub fn icon(self) -> AgentIcon {
+        match self {
+            Self::Builder => AgentIcon::Wrench,
+            Self::Researcher => AgentIcon::Flask,
+            Self::Watcher => AgentIcon::Search,
+            Self::Reviewer => AgentIcon::Bug,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AgentPanel {
     pub panel_id: TabId,
-    pub profile: AgentProfileSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<AgentProfileSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<AgentRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,8 +171,26 @@ pub struct AgentPanel {
 }
 
 impl AgentPanel {
+    pub fn is_profile_bot(&self) -> bool {
+        self.profile.is_some()
+    }
+
     pub fn display_title(&self) -> &str {
-        self.title.as_deref().unwrap_or(&self.profile.name)
+        self.display_title_with_catalog(None)
+    }
+
+    pub fn display_title_with_catalog<'a>(&'a self, catalog: Option<&'a AgentCatalog>) -> &'a str {
+        self.title
+            .as_deref()
+            .or_else(|| {
+                self.role.map(|role| {
+                    catalog
+                        .and_then(|catalog| catalog.profile_for_role(role))
+                        .map_or_else(|| role.name(), |profile| profile.name.as_str())
+                })
+            })
+            .or_else(|| self.profile.as_ref().map(|profile| profile.name.as_str()))
+            .unwrap_or("Agent")
     }
 
     pub fn valid_title(title: &str) -> bool {

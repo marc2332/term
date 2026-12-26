@@ -11,6 +11,8 @@ use marcterm_server::api::{ServerState, router};
 use marcterm_server::auth::{Auth, random_id};
 use marcterm_server::keys::ApiKeys;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::UnixStream;
 use tower::ServiceExt;
 
 struct Fixture {
@@ -276,6 +278,96 @@ async fn stale_source_and_archive_do_not_misplace_bot() {
         }
         _ => panic!("Invalid launch/archive outcome: {launched:?}, {archived:?}"),
     }
+    fixture.state.shutdown().await;
+}
+
+#[tokio::test]
+async fn regular_terminal_can_report_identity_without_becoming_a_profile_bot() {
+    let fixture = Fixture::new().await;
+    let executable = fixture.directory.path().join("reporting-shell");
+    std::fs::write(&executable, "#!/bin/sh\nprintf '%s' \"$MARCTERM_CHECKOUT_SOCKET\" > socket.tmp\n/bin/mv socket.tmp socket\nexec /bin/sh\n").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (status, shell) = fixture
+        .request(
+            Method::POST,
+            "/api/sessions",
+            json!({"shell": executable, "cwd": fixture.directory.path()}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{shell}");
+    let tab_id = TabId::new();
+    let snapshot = json!({"projects": [], "loose_tabs": [{"id": tab_id, "layout": {"Leaf": {"session_id": shell["id"]}}}]});
+    let (status, _) = fixture
+        .request(
+            Method::PUT,
+            "/api/workspace/layout",
+            json!({"revision": 1, "snapshot": snapshot}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let socket = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if let Ok(path) =
+                tokio::fs::read_to_string(fixture.directory.path().join("socket")).await
+            {
+                break path;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let mut previous_id = None;
+    for (report, title, role) in [
+        (json!({"role": "researcher"}), None, Some("researcher")),
+        (
+            json!({"title": "Review the sidebar", "role": "reviewer"}),
+            Some("Review the sidebar"),
+            Some("reviewer"),
+        ),
+        (
+            json!({"title": "Review the tests"}),
+            Some("Review the tests"),
+            Some("reviewer"),
+        ),
+        (
+            json!({"role": "builder"}),
+            Some("Review the tests"),
+            Some("builder"),
+        ),
+        (
+            json!({"title": "Back to general work", "role": null}),
+            Some("Back to general work"),
+            None,
+        ),
+    ] {
+        let mut stream = UnixStream::connect(&socket).await.unwrap();
+        stream
+            .write_all(report.to_string().as_bytes())
+            .await
+            .unwrap();
+        stream.shutdown().await.unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        assert_eq!(reply, "titled\n");
+        let (_, document) = fixture
+            .request(Method::GET, "/api/workspace/layout", Value::Null)
+            .await;
+        let tab = &document["snapshot"]["loose_tabs"][0];
+        let leaf = &tab["layout"]["Leaf"];
+        assert_eq!(tab["id"], json!(tab_id));
+        assert_eq!(leaf["session_id"], shell["id"]);
+        assert_eq!(leaf["agent"]["title"].as_str(), title);
+        assert_eq!(leaf["agent"]["role"].as_str(), role);
+        assert!(leaf["agent"].get("profile").is_none());
+        let panel_id = leaf["agent"]["panel_id"].as_str().unwrap().to_owned();
+        if let Some(previous_id) = &previous_id {
+            assert_eq!(previous_id, &panel_id);
+        }
+        previous_id = Some(panel_id);
+    }
+    assert_eq!(fixture.state.sessions.lock().await.len(), 1);
     fixture.state.shutdown().await;
 }
 

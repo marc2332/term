@@ -239,6 +239,7 @@ impl Component for WorktreeRow {
             height: self.height,
             indent,
             active: is_active,
+            muted_background: is_open,
             on_press: on_press.into(),
             open_menu,
         }

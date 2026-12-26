@@ -200,7 +200,7 @@ impl Component for DesktopWorkspace {
                 }
                 Shortcut::ClosePanel => {
                     let action = station.peek().active_tab().map(|tab| {
-                        if tab.worktree.is_none() && tab.panels.agent().is_some() {
+                        if tab.is_standalone_bot() {
                             AppAction::CloseTab { tab_id: tab.id }
                         } else {
                             AppAction::ClosePanel {

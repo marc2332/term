@@ -25,6 +25,12 @@
 
 ## Configuration
 
+See the [Marcterm configuration skill](extensions/pi/skills/marcterm-config/SKILL.md) for bot catalog storage, program resume rules, and troubleshooting. Install it with:
+
+```sh
+npx skills add marc2332/term --skill marcterm-config --global
+```
+
 ### Server (`~/.config/marcterm-server.toml`)
 
 ```toml
@@ -52,7 +58,7 @@ The `extensions` list on the bot host can reference the Marcterm extension in yo
 }
 ```
 
-On Unix hosts, the extension makes `/marcterm-title` and `/marcterm-worktree` available inside Marcterm bot panels. Desktop shows a spinner while Pi works and a dot when it stops. The dot does not indicate success.
+On Unix hosts, Pi can report a title in bot panels or regular terminals. For example, `/marcterm-title --role reviewer Review the sidebar` sets the title and role icon together. Omit `--role` to keep the current role, or use `--role none` to clear it. A role uses the icon and color of a uniquely matching bot profile on the current host, matched by name without regard to case. Otherwise it uses the standard role icon. A skill can call `marcterm_set_title` with a role and no title to update the role without replacing the current task title. A regular terminal that reports a title appears as an agent in its existing section and does not become a saved bot profile. Only panels launched from a bot profile can move using `/marcterm-worktree`. Desktop shows a spinner while Pi works and a dot when it stops. The dot does not indicate success.
 
 ### Client (`~/.config/marcterm.toml`)
 

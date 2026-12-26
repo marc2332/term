@@ -131,13 +131,15 @@ pub(super) fn connect_terminal(
     agent: Option<&AgentPanel>,
 ) -> Result<TerminalHandle, TerminalError> {
     let id = TerminalId::new();
-    let is_agent = agent.is_some();
-    let observe = agent.is_some_and(|agent| {
-        !workspace_backend
-            .local_agent_launches
-            .borrow_mut()
-            .remove(&agent.panel_id)
-    });
+    let is_agent = agent.is_some_and(AgentPanel::is_profile_bot);
+    let observe = agent
+        .filter(|agent| agent.is_profile_bot())
+        .is_some_and(|agent| {
+            !workspace_backend
+                .local_agent_launches
+                .borrow_mut()
+                .remove(&agent.panel_id)
+        });
     if let Some(session_id) = &existing {
         workspace_backend
             .metadata

@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use freya::prelude::AccessibilityId;
 use freya::terminal::TerminalError;
-use marcterm_protocol::{TabId, WorkspaceTab};
+use marcterm_protocol::{AgentCatalog, AgentPanel, TabId, WorkspaceTab};
 use rio_vt::event::ProgressReport;
 
 use crate::ProgramIcon;
@@ -93,6 +93,10 @@ impl Tab {
         }
     }
 
+    pub fn is_standalone_bot(&self) -> bool {
+        self.worktree.is_none() && self.panels.agent().is_some_and(AgentPanel::is_profile_bot)
+    }
+
     pub fn program_icon(&self) -> ProgramIcon {
         self.panels
             .handle(self.active_panel)
@@ -110,9 +114,19 @@ impl Tab {
     }
 
     pub fn display_title(&self) -> &str {
+        self.display_title_with_catalog(None)
+    }
+
+    pub fn display_title_with_catalog<'a>(&'a self, catalog: Option<&'a AgentCatalog>) -> &'a str {
         match &self.custom_title {
             Some(t) if !t.is_empty() => t,
-            _ => &self.title,
+            _ => self
+                .panels
+                .agent()
+                .filter(|agent| !agent.is_profile_bot())
+                .map_or(&self.title, |agent| {
+                    agent.display_title_with_catalog(catalog)
+                }),
         }
     }
 

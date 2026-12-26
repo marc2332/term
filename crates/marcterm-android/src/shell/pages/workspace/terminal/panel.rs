@@ -61,14 +61,14 @@ impl ComponentOwned for Panel {
         });
         let observing = remote_phase == Some(RemotePhase::Observing);
         let tab = state.tab(tab_id);
-        let close_bot_tab = tab.is_some_and(|tab| tab.panels.agent().is_some());
+        let close_bot_tab = tab.is_some_and(|tab| tab.is_standalone_bot());
         let fallback = backend
             .as_ref()
             .is_some_and(|backend| backend.agent_shell_fallbacks.read().contains(&id));
         let fallback_name = tab
             .filter(|_| fallback)
             .and_then(|tab| tab.panels.leaf(panel_id)?.agent())
-            .map(|agent| agent.profile.name.clone());
+            .and_then(|agent| agent.profile.as_ref().map(|profile| profile.name.clone()));
         let allow_focus = Self::allows_focus(remote_phase.as_ref());
 
         let menu_backend = backend.clone();

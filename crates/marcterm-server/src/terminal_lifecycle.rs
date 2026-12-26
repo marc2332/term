@@ -118,13 +118,12 @@ impl ServerState {
         previous: Option<String>,
     ) -> Result<Arc<Session>, ApiError> {
         self.ensure_running()?;
-        let (previous, panel_key, require_previous, is_bot) = if let Some(previous) = previous {
+        let (previous, panel_key, require_previous) = if let Some(previous) = previous {
             let layout = self.layout.lock().await;
             let current = layout.current_session(&previous);
             let key = layout.panel_key(&current);
             let workspace = layout.workspace()?;
             let require_previous = workspace.session_ids().contains(&current);
-            let is_bot = workspace.agent_location(&current).is_some();
             drop(layout);
             if let Some(session) = self
                 .sessions
@@ -136,9 +135,9 @@ impl ServerState {
             {
                 return Ok(session);
             }
-            (Some(current), Some(key), require_previous, is_bot)
+            (Some(current), Some(key), require_previous)
         } else {
-            (None, None, false, false)
+            (None, None, false)
         };
         let replacing = {
             let sessions = self.sessions.lock().await;
@@ -168,23 +167,17 @@ impl ServerState {
             None
         };
         #[cfg(unix)]
-        let checkout = if is_bot && resume.is_some() {
-            CheckoutSocket::open().await.ok()
-        } else {
-            None
-        };
+        let checkout = CheckoutSocket::open().await.ok();
         #[cfg(unix)]
-        let mut resume_environment = checkout
+        let environment = checkout
             .as_ref()
             .map(CheckoutSocket::environment)
             .unwrap_or_default();
         #[cfg(not(unix))]
-        let mut resume_environment = {
-            let _ = is_bot;
-            Vec::new()
-        };
-        let (session, resumed_program) = tokio::task::spawn_blocking(move || {
+        let environment = Vec::new();
+        let session = tokio::task::spawn_blocking(move || {
             if let Some(resume) = resume {
+                let mut resume_environment = environment.clone();
                 resume_environment.push(("PATH".into(), resume.path));
                 let resumed = CreateSession {
                     cwd: Some(resume.cwd),
@@ -196,12 +189,11 @@ impl ServerState {
                     resume_environment,
                     allow_reports,
                 ) {
-                    Ok(session) => return Ok((session, true)),
+                    Ok(session) => return Ok(session),
                     Err(_) => tracing::warn!("Could not resume terminal program, starting a shell"),
                 }
             }
-            Session::create_with_resume(request, command, Vec::new(), allow_reports)
-                .map(|session| (session, false))
+            Session::create_with_resume(request, command, environment, allow_reports)
         })
         .await
         .map_err(ApiError::internal)?
@@ -234,10 +226,8 @@ impl ServerState {
             }
         }
 
-        if resumed_program {
-            #[cfg(unix)]
-            self.attach_agent_checkout(&session.id, checkout).await;
-        }
+        #[cfg(unix)]
+        self.attach_agent_checkout(&session.id, checkout).await;
         self.watch_resume(session.clone(), key);
         Ok(session)
     }

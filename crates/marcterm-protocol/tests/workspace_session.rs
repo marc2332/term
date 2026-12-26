@@ -43,12 +43,13 @@ fn agent_panel_metadata_stays_with_its_leaf_when_swapped() {
                 panel_id,
                 title: None,
                 activity: None,
-                profile: AgentProfileSummary {
+                role: None,
+                profile: Some(AgentProfileSummary {
                     id: profile_id,
                     name: "Reviewer".into(),
                     icon: Some(AgentIcon::Shield),
                     icon_color: Some(AgentIconColor::Violet),
-                },
+                }),
             },
             worktree.clone(),
             "bot".into(),
@@ -83,12 +84,13 @@ fn agent_panel_standalone_rejects_split_and_conflicting_publication() {
         panel_id,
         title: None,
         activity: None,
-        profile: AgentProfileSummary {
+        role: None,
+        profile: Some(AgentProfileSummary {
             id: TabId::new(),
             name: "Reviewer".into(),
             icon: None,
             icon_color: None,
-        },
+        }),
     };
     let cwd = PathBuf::from("/runs/one");
     workspace

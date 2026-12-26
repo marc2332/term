@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentActivity, AgentPanel, AgentTarget, TabId};
+use crate::{AgentActivity, AgentPanel, AgentRole, AgentTarget, TabId};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct WorkspaceLayout {
@@ -147,14 +147,14 @@ impl WorkspacePanel {
         })
     }
 
-    fn agent_mut(&mut self, terminal: &str) -> Option<&mut AgentPanel> {
+    fn agent_slot_mut(&mut self, terminal: &str) -> Option<&mut Option<AgentPanel>> {
         match self {
             Self::Leaf {
                 session_id, agent, ..
-            } if session_id == terminal => agent.as_mut(),
+            } if session_id == terminal => Some(agent),
             Self::Horizontal(first, second) | Self::Vertical(first, second) => first
-                .agent_mut(terminal)
-                .or_else(|| second.agent_mut(terminal)),
+                .agent_slot_mut(terminal)
+                .or_else(|| second.agent_slot_mut(terminal)),
             _ => None,
         }
     }
@@ -222,7 +222,7 @@ impl WorkspacePanel {
 
 impl WorkspaceTab {
     pub fn is_standalone_agent(&self) -> bool {
-        self.worktree.is_none() && self.layout.agent().is_some()
+        self.worktree.is_none() && self.layout.agent().is_some_and(AgentPanel::is_profile_bot)
     }
 }
 
@@ -287,20 +287,42 @@ impl WorkspaceLayout {
                 tab.layout
                     .leaf(session_id)
                     .and_then(WorkspacePanel::agent)
-                    .is_some()
+                    .is_some_and(AgentPanel::is_profile_bot)
             })
     }
 
-    pub fn set_agent_title(&mut self, terminal: &str, title: String) -> Result<bool, String> {
-        if !AgentPanel::valid_title(&title) {
+    pub fn set_agent_identity(
+        &mut self,
+        terminal: &str,
+        title: Option<String>,
+        role: Option<Option<AgentRole>>,
+    ) -> Result<bool, String> {
+        if title
+            .as_deref()
+            .is_some_and(|title| !AgentPanel::valid_title(title))
+        {
             return Err("Use a single-line panel title of 1 to 72 characters".into());
         }
-        let agent = self.agent_mut(terminal)?;
-        let title = title.trim();
-        if agent.title.as_deref() == Some(title) {
+        let slot = self.agent_slot_mut(terminal)?;
+        if slot.is_none() && title.is_none() && role.flatten().is_none() {
             return Ok(false);
         }
-        agent.title = Some(title.to_owned());
+        let title = title.as_deref().map(str::trim);
+        let agent = slot.get_or_insert_with(|| AgentPanel {
+            panel_id: TabId::new(),
+            profile: None,
+            role: None,
+            title: None,
+            activity: None,
+        });
+        let role = role.unwrap_or(agent.role);
+        if title.is_none_or(|title| agent.title.as_deref() == Some(title)) && agent.role == role {
+            return Ok(false);
+        }
+        if let Some(title) = title {
+            agent.title = Some(title.to_owned());
+        }
+        agent.role = role;
         Ok(true)
     }
 
@@ -309,7 +331,9 @@ impl WorkspaceLayout {
         terminal: &str,
         activity: AgentActivity,
     ) -> Result<bool, String> {
-        let agent = self.agent_mut(terminal)?;
+        let Some(agent) = self.agent_slot_mut(terminal)?.as_mut() else {
+            return Ok(false);
+        };
         if agent.activity == Some(activity) {
             return Ok(false);
         }
@@ -317,7 +341,7 @@ impl WorkspaceLayout {
         Ok(true)
     }
 
-    fn agent_mut(&mut self, terminal: &str) -> Result<&mut AgentPanel, String> {
+    fn agent_slot_mut(&mut self, terminal: &str) -> Result<&mut Option<AgentPanel>, String> {
         self.loose_tabs
             .iter_mut()
             .chain(
@@ -325,8 +349,8 @@ impl WorkspaceLayout {
                     .iter_mut()
                     .flat_map(|project| &mut project.tabs),
             )
-            .find_map(|tab| tab.layout.agent_mut(terminal))
-            .ok_or_else(|| "Bot panel is no longer open".into())
+            .find_map(|tab| tab.layout.agent_slot_mut(terminal))
+            .ok_or_else(|| "Terminal panel is not in the layout".into())
     }
 
     pub fn move_agent(
@@ -407,9 +431,11 @@ impl WorkspaceLayout {
             }
             for agent in tab.layout.agents() {
                 if !agent_ids.insert(agent.panel_id)
-                    || agent.profile.name.trim().is_empty()
-                    || agent.profile.name.len() > 128
-                    || agent.profile.name.chars().any(char::is_control)
+                    || agent.profile.as_ref().is_some_and(|profile| {
+                        profile.name.trim().is_empty()
+                            || profile.name.len() > 128
+                            || profile.name.chars().any(char::is_control)
+                    })
                     || agent
                         .title
                         .as_deref()
@@ -420,7 +446,7 @@ impl WorkspaceLayout {
             }
         }
         for tab in &self.loose_tabs {
-            if tab.layout.agents().next().is_some()
+            if tab.layout.agents().any(AgentPanel::is_profile_bot)
                 && (!tab.is_standalone_agent() || tab.group.is_some())
             {
                 return Err("Standalone bots must be ungrouped single panels".into());

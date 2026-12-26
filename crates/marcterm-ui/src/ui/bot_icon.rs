@@ -1,6 +1,6 @@
 use freya::icons::lucide;
 use freya::prelude::*;
-use marcterm_protocol::{AgentIcon, AgentIconColor, AgentProfileSummary};
+use marcterm_protocol::{AgentCatalog, AgentIcon, AgentIconColor, AgentPanel, AgentProfileSummary};
 
 use crate::ProgramIcon;
 
@@ -31,6 +31,48 @@ impl BotIcon {
         profile.icon.map(|icon| Self::new(icon, profile.icon_color))
     }
 
+    pub fn for_agent(agent: &AgentPanel, catalog: Option<&AgentCatalog>) -> Option<Self> {
+        if let Some(role) = agent.role {
+            let profile = catalog.and_then(|catalog| catalog.profile_for_role(role));
+            return profile.map_or_else(|| Some(Self::new(role.icon(), None)), Self::for_profile);
+        }
+        if let Some(profile) = &agent.profile {
+            return Self::for_profile(
+                catalog
+                    .and_then(|catalog| catalog.profile(profile.id))
+                    .unwrap_or(profile),
+            );
+        }
+        Some(Self::new(AgentIcon::Robot, None))
+    }
+
+    pub fn badge(self, size: f32) -> Rect {
+        let background = self.color.map(|color| {
+            let swatch = Self::swatch(color);
+            let darken = |channel: u8| (f32::from(channel) * 0.6).round() as u8;
+            Color::from_rgb(darken(swatch.r()), darken(swatch.g()), darken(swatch.b()))
+        });
+        let glyph_size = if background.is_some() {
+            size * 0.8
+        } else {
+            size
+        };
+        let glyph = self
+            .svg()
+            .width(Size::px(glyph_size))
+            .height(Size::px(glyph_size))
+            .maybe(background.is_some(), |glyph| glyph.stroke(Color::WHITE));
+
+        rect()
+            .width(Size::px(size))
+            .height(Size::px(size))
+            .center()
+            .map(background, |badge, color| {
+                badge.corner_radius(4.).background(color)
+            })
+            .child(glyph)
+    }
+
     pub fn svg(self) -> SvgViewer {
         let symbol = |source, name| (SvgViewer::new(source), name);
         let program = |icon: ProgramIcon| (icon.svg(), icon.name());
@@ -54,12 +96,10 @@ impl BotIcon {
             AgentIcon::Claude => program(ProgramIcon::Claude),
             AgentIcon::OpenCode => program(ProgramIcon::OpenCode),
         };
-        viewer.a11y_alt(name).map(self.color, |viewer, color| {
-            viewer.stroke(Self::stroke(color))
-        })
+        viewer.a11y_alt(name)
     }
 
-    pub fn stroke(color: AgentIconColor) -> Color {
+    pub fn swatch(color: AgentIconColor) -> Color {
         let (red, green, blue) = match color {
             AgentIconColor::Blue => (130, 171, 255),
             AgentIconColor::Mint => (82, 208, 169),

@@ -11,8 +11,8 @@ use crate::shell::chrome::rename::use_rename;
 use crate::shell::routes::Route;
 use crate::shell::workspace::tab_bar::TRAILING_INSET;
 use crate::shell::workspace::tab_bar::menus::{copy_path_item, show_sidebar_menu};
-use marcterm_ui::ProgramIcon;
 use marcterm_ui::state::{AppAction, AppChannel, AppRadio, TabId};
+use marcterm_ui::{BotIcon, ProgramIcon};
 use marcterm_ui::{TerminalProgress, WorkspaceRow};
 
 fn close_button(tab_id: TabId, mut radio: AppRadio, icon: SvgViewer) -> Element {
@@ -43,6 +43,7 @@ pub(crate) struct TabButton {
     pub(crate) index: usize,
     pub(crate) title: String,
     pub(crate) program_icon: ProgramIcon,
+    pub(crate) agent_icon: Option<BotIcon>,
     pub(crate) progress: Option<ProgressReport>,
     pub(crate) custom_title: String,
     pub(crate) is_active: bool,
@@ -197,9 +198,15 @@ impl Component for TabButton {
                         .width(Size::fill())
                         .padding((0., TRAILING_INSET, 0., 0.))
                         .child(
-                            WorkspaceRow::new(&self.title, self.program_icon)
-                                .title_editor(title_editor)
-                                .trailing(trailing),
+                            WorkspaceRow::new(
+                                &self.title,
+                                self.agent_icon.map_or_else(
+                                    || self.program_icon.into_element(),
+                                    |icon| icon.badge(15.).into_element(),
+                                ),
+                            )
+                            .title_editor(title_editor)
+                            .trailing(trailing),
                         ),
                 )
             });

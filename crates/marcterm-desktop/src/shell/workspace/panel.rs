@@ -78,11 +78,11 @@ impl ComponentOwned for Panel {
                 tab.is_some_and(|tab| tab.active_panel == panel_id),
                 tab.is_some_and(|tab| !matches!(tab.panels, PanelNode::Leaf(..))),
                 state.exited_panels.contains(&panel_id),
-                tab.is_some_and(|tab| tab.worktree.is_none() && tab.panels.agent().is_some()),
+                tab.is_some_and(|tab| tab.is_standalone_bot()),
                 tab.is_some_and(|tab| tab.worktree.is_some()),
                 tab.filter(|_| fallback)
                     .and_then(|tab| tab.panels.leaf(panel_id)?.agent())
-                    .map(|agent| agent.profile.name.clone()),
+                    .and_then(|agent| agent.profile.as_ref().map(|profile| profile.name.clone())),
             )
         };
         let remote_phase = backend

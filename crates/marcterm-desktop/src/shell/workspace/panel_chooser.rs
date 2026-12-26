@@ -59,8 +59,7 @@ impl SplitChooser {
     ) {
         let state = station.peek();
         let Some(tab) = state.tab(tab_id) else { return };
-        if !tab.panels.contains(source) || (tab.worktree.is_none() && tab.panels.agent().is_some())
-        {
+        if !tab.panels.contains(source) || (tab.is_standalone_bot()) {
             return;
         }
         let mut expansion = ExpandedPanel::get();

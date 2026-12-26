@@ -591,7 +591,7 @@ impl AppState {
         axis: Axis,
     ) -> Result<(AccessibilityId, TerminalHandle), TerminalError> {
         let tab = self.tab(split_tab).ok_or(TerminalError::Closed)?;
-        if tab.worktree.is_none() && tab.panels.agent().is_some() {
+        if tab.is_standalone_bot() {
             return Err(TerminalError::StartError(
                 "Use Run to open another standalone bot".into(),
             ));
