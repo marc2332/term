@@ -1,3 +1,5 @@
+use axum::extract::State;
+
 use std::sync::Arc;
 
 use axum::{
@@ -11,7 +13,6 @@ use serde::Deserialize;
 use crate::api::{ApiError, ServerState, bearer};
 use crate::control::OutputBinding;
 use crate::terminal_stream::TerminalConnection;
-use crate::workspaces::SessionState;
 
 pub(super) fn routes() -> axum::Router<ServerState> {
     axum::Router::new().route("/api/sessions/{id}/stream", axum::routing::get(stream))
@@ -27,7 +28,7 @@ pub(super) struct StreamQuery {
 }
 
 pub(super) async fn stream(
-    state: SessionState,
+    State(state): State<ServerState>,
     Path(id): Path<String>,
     Query(query): Query<StreamQuery>,
     headers: HeaderMap,

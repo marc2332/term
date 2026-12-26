@@ -10,7 +10,6 @@ use serde::Deserialize;
 
 use crate::agents::AgentStore;
 use crate::api::{ApiError, ServerState, bearer};
-use crate::workspaces::SessionState;
 
 pub(super) fn routes() -> Router<ServerState> {
     Router::new()
@@ -22,7 +21,7 @@ pub(super) fn routes() -> Router<ServerState> {
         )
 }
 
-async fn catalog(state: SessionState) -> Result<Json<AgentCatalog>, ApiError> {
+async fn catalog(State(state): State<ServerState>) -> Result<Json<AgentCatalog>, ApiError> {
     state.ensure_running()?;
     let profiles = AgentStore::load(state.auth.data_directory()).await?;
     Ok(Json(AgentCatalog {
@@ -34,7 +33,7 @@ async fn catalog(state: SessionState) -> Result<Json<AgentCatalog>, ApiError> {
 }
 
 async fn launch(
-    state: SessionState,
+    State(state): State<ServerState>,
     headers: HeaderMap,
     Json(request): Json<LaunchAgentRequest>,
 ) -> Result<(StatusCode, Json<LayoutDocument>), ApiError> {

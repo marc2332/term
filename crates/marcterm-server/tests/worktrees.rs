@@ -61,7 +61,6 @@ struct Fixture {
     application: Router,
     state: ServerState,
     token: String,
-    workspace: String,
 }
 
 impl Fixture {
@@ -98,16 +97,10 @@ impl Fixture {
             application,
             state,
             token: String::new(),
-            workspace: String::new(),
         };
         let (status, login) = fixture.call("/api/login", json!({"api_key": key})).await;
         assert_eq!(status, StatusCode::OK);
         fixture.token = login["token"].as_str().unwrap().to_string();
-        let (status, workspace) = fixture
-            .call("/api/workspaces", json!({"name": "Worktree test"}))
-            .await;
-        assert_eq!(status, StatusCode::CREATED);
-        fixture.workspace = workspace["id"].as_str().unwrap().to_string();
         fixture
     }
 
@@ -128,7 +121,6 @@ impl Fixture {
             "authorization",
             format!("Bearer {}", self.token).parse().unwrap(),
         );
-        headers.insert("x-marcterm-session", self.workspace.parse().unwrap());
         headers.insert("sec-websocket-protocol", CONTROL_PROTOCOL.parse().unwrap());
         let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
         ControlSocket(socket)
@@ -170,9 +162,6 @@ impl Fixture {
         let mut request = Request::post(path).header("content-type", "application/json");
         if !self.token.is_empty() {
             request = request.header("authorization", format!("Bearer {}", self.token));
-        }
-        if !self.workspace.is_empty() {
-            request = request.header("x-marcterm-session", &self.workspace);
         }
         let response = self
             .application
@@ -308,7 +297,7 @@ async fn archive_requires_confirmation_preserves_branches_and_supports_recreatio
 
 #[tokio::test]
 async fn clients_share_background_metadata_and_keep_it_after_archive() {
-    let mut fixture = Fixture::new().await;
+    let fixture = Fixture::new().await;
     let topic = fixture.worktree("topic");
     let clean = fixture.worktree("a-clean");
     let archived = fixture.worktree("archive");
@@ -340,10 +329,6 @@ async fn clients_share_background_metadata_and_keep_it_after_archive() {
     .await
     .expect("background diff refresh did not notify the subscriber");
 
-    let (_, workspace) = fixture
-        .call("/api/workspaces", json!({"name": "Second client"}))
-        .await;
-    fixture.workspace = workspace["id"].as_str().unwrap().to_string();
     std::fs::write(topic.join("change.txt"), "first line\nsecond line\n").unwrap();
     let (status, shared) = fixture
         .call("/api/projects/worktrees", request.clone())
@@ -467,8 +452,8 @@ async fn worktree_mutations_notify_only_current_subscribers() {
 }
 
 #[tokio::test]
-async fn every_listing_sorts_using_only_the_selected_workspaces_awake_worktrees() {
-    let mut fixture = Fixture::new().await;
+async fn every_listing_sorts_using_the_hosts_awake_worktrees() {
+    let fixture = Fixture::new().await;
     let sleeping = fixture.worktree("a-sleeping");
     let awake = fixture.worktree("z-awake");
     let directory = awake.join("subdirectory");
@@ -508,18 +493,6 @@ async fn every_listing_sorts_using_only_the_selected_workspaces_awake_worktrees(
             .all(|worktree| worktree["pull_request"].is_null())
     );
 
-    let first_workspace = fixture.workspace.clone();
-    let (_, other) = fixture
-        .call("/api/workspaces", json!({"name": "Other workspace"}))
-        .await;
-    fixture.workspace = other["id"].as_str().unwrap().to_string();
-    let (status, other_order) = fixture
-        .call("/api/projects/worktrees", request.clone())
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_sleeping_order(&other_order);
-
-    fixture.workspace = first_workspace;
     let response = fixture
         .application
         .clone()
@@ -529,7 +502,6 @@ async fn every_listing_sorts_using_only_the_selected_workspaces_awake_worktrees(
                 terminal["id"].as_str().unwrap()
             ))
             .header("authorization", format!("Bearer {}", fixture.token))
-            .header("x-marcterm-session", &fixture.workspace)
             .body(Body::empty())
             .unwrap(),
         )

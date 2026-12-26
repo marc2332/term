@@ -23,7 +23,6 @@ struct ResumeFixture {
     state: ServerState,
     application: Router,
     token: String,
-    workspace_id: String,
 }
 
 impl ResumeFixture {
@@ -32,29 +31,13 @@ impl ResumeFixture {
         let state = ServerState::new(Auth::new(data.into()), "resume-test-server".into())
             .with_shell(Some("/bin/sh".into()))
             .with_resume(resume);
-        state.restore_workspaces().await.unwrap();
+        state.restore_workspace().await.unwrap();
         let token = state.auth.login_api_key(&secret).await.unwrap();
-        let mut fixture = Self {
+        Self {
             application: router(state.clone()),
             state,
             token,
-            workspace_id: String::new(),
-        };
-        let (_, sessions) = fixture
-            .request("GET", "/api/workspaces", &fixture.token, Value::Null)
-            .await;
-        fixture.workspace_id = match sessions[0]["id"].as_str() {
-            Some(id) => id.to_owned(),
-            None => {
-                fixture
-                    .state
-                    .create_workspace_session("Resume test")
-                    .await
-                    .unwrap()
-                    .id
-            }
-        };
-        fixture
+        }
     }
 
     async fn request(
@@ -73,7 +56,6 @@ impl ResumeFixture {
                     .uri(path)
                     .header("authorization", format!("Bearer {token}"))
                     .header("content-type", "application/json")
-                    .header("x-marcterm-session", &self.workspace_id)
                     .body(Body::from(body.to_string()))
                     .unwrap(),
             )
@@ -157,12 +139,7 @@ async fn typed_gitui_is_captured_cleared_at_shell_and_restored_after_restart() {
         .await;
     assert_eq!(status, StatusCode::OK);
 
-    let record_path = data
-        .path()
-        .join("session-workspaces")
-        .join(&fixture.workspace_id)
-        .join("resume")
-        .join(&id);
+    let record_path = data.path().join("host-workspace").join("resume").join(&id);
     let command = format!("{}\n", executable.display());
     assert!(controller.write(b"cd repository\n").unwrap());
     assert!(controller.write(command.as_bytes()).unwrap());
@@ -268,8 +245,7 @@ async fn bot_panel_resumes_after_restart_and_can_still_report_its_checkout() {
     let original = &layout["snapshot"]["loose_tabs"][0]["layout"]["Leaf"];
     let record_path = data
         .path()
-        .join("session-workspaces")
-        .join(&fixture.workspace_id)
+        .join("host-workspace")
         .join("resume")
         .join(panel_id.to_string());
     read_resume_record(&record_path, Value::is_object).await;
@@ -378,12 +354,7 @@ discard_reported_suffix = true
         .unwrap()
         .as_secs();
     let command = ["reporter-not-on-path"];
-    let record_path = data
-        .path()
-        .join("session-workspaces")
-        .join(&fixture.workspace_id)
-        .join("resume")
-        .join(id);
+    let record_path = data.path().join("host-workspace").join("resume").join(id);
     let reported = [command[0], "--append-system-prompt", "Fixture prompt"];
     let signed = osc7577::format_report(pid, now, reported, None, token).unwrap();
     let forged = osc7577::format_clear(pid, now, "not-the-pane-token").unwrap();

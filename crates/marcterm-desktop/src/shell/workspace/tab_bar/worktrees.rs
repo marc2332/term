@@ -7,6 +7,7 @@ use marcterm_projects::Worktree;
 use marcterm_ui::WorkspaceRow;
 
 use crate::shell::routes::Route;
+use crate::shell::workspace::tab_bar::LEADING_INSET;
 use crate::shell::workspace::tab_bar::heading::{
     SECTION_HEIGHT, header_action, section_button, section_heading,
 };
@@ -219,7 +220,10 @@ impl Component for WorktreeRow {
                     .into_element(),
             })
         } else {
-            WorktreeItem::content(self.content.clone())
+            rect()
+                .width(Size::fill())
+                .padding((0., 0., 0., LEADING_INSET))
+                .child(self.content.clone())
         };
 
         let indent = if self.in_group && !self.compact {

@@ -160,14 +160,9 @@ impl WorkspaceRow {
                 row.maybe_child(pull_request.map(Self::pull_request_badge))
             })
             .maybe(show_age, |row| {
-                row.maybe_child(age.map(|age| {
-                    label()
-                        .caption()
-                        .text(age)
-                        .width(Size::px(19. * scale))
-                        .text_align(TextAlign::End)
-                        .color(muted)
-                }))
+                row.maybe_child(
+                    age.map(|age| label().text(age).font_size(11. * scale).color(muted)),
+                )
             });
         rect().maybe(!details.is_empty(), |row| {
             row.a11y_alt(details).child(metadata)

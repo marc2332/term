@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::ServerState;
 use crate::storage::AtomicFile;
-use crate::workspaces::SessionState;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -375,7 +374,7 @@ impl Record {
     }
 }
 
-impl SessionState {
+impl ServerState {
     fn resume_path(&self, key: &str) -> Option<PathBuf> {
         (key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
             .then(|| self.workspace_directory().join("resume").join(key))
@@ -486,24 +485,10 @@ impl ServerState {
         if !self.resume.enabled() {
             return;
         }
-        let ids: Vec<_> = self
-            .workspace_sessions
-            .lock()
-            .await
-            .keys()
-            .cloned()
-            .collect();
-        for id in ids {
-            let Ok(state) = self.session_state(&id).await else {
-                continue;
-            };
-            let terminals: Vec<_> = state.sessions.lock().await.values().cloned().collect();
-            for terminal in terminals {
-                let key = state.layout.lock().await.panel_key(&terminal.id);
-                state
-                    .refresh_resume(&terminal, &key, None, true, false)
-                    .await;
-            }
+        for terminal in self.all_terminals().await {
+            let key = self.layout.lock().await.panel_key(&terminal.id);
+            self.refresh_resume(&terminal, &key, None, true, false)
+                .await;
         }
     }
 }

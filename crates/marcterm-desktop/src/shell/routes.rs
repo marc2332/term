@@ -4,7 +4,7 @@ use marcterm_ui::state::TabId;
 
 use crate::shell::{
     ClientView, Lobby,
-    devices::{DeviceHome, SessionsPage},
+    devices::DeviceHome,
     workspace::{EmptyTab, TabContent, WorkspacePage},
 };
 
@@ -15,8 +15,6 @@ pub(in crate::shell) enum Route {
         #[layout(Lobby)]
             #[route("/", DeviceHome)]
             Devices,
-            #[route("/sessions", SessionsPage)]
-            Sessions,
         #[end_layout]
         #[layout(WorkspacePage)]
             #[route("/workspace", EmptyTab)]

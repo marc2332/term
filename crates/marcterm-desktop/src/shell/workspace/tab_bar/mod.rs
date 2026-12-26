@@ -76,6 +76,7 @@ impl Component for TabBar {
                 custom_title: tab.custom_title.clone().unwrap_or_default(),
                 is_active: active_id == Some(tab.id),
                 collapsed: sidebar_collapsed,
+                height: WorktreeRow::desktop_height(scale, false),
                 in_group,
             };
 
@@ -198,7 +199,9 @@ impl Component for TabBar {
             }
             items.extend(loose);
             let mut rows = Vec::new();
-            BotRow::append_catalog(&mut rows, &bots.read(), sidebar_collapsed);
+            if !sidebar_collapsed {
+                BotRow::append_catalog(&mut rows, &bots.read());
+            }
             for item in items {
                 let tab = match &item {
                     SidebarItem::Worktree(row) => row

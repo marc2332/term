@@ -130,7 +130,6 @@ struct Server {
     _directory: tempfile::TempDir,
     endpoint: String,
     api_key: String,
-    session_id: String,
 }
 
 impl Server {
@@ -141,10 +140,6 @@ impl Server {
             .unwrap();
         let state = ServerState::new(Auth::new(directory.path().to_path_buf()), random_id());
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let session_id = runtime
-            .block_on(state.create_workspace_session("Client test"))
-            .unwrap()
-            .id;
         let (endpoint, task) = runtime.block_on(async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -161,7 +156,6 @@ impl Server {
             _directory: directory,
             endpoint,
             api_key,
-            session_id,
         }
     }
 }
@@ -195,8 +189,6 @@ fn concurrent_terminal_attachments_observe_only_while_another_client_controls() 
         let (_, secret) = keys.create("Control test").unwrap();
         let connection = Connection::connect(&server.endpoint, &secret, None)
             .await
-            .unwrap()
-            .for_workspace_session(&server.session_id)
             .unwrap();
         let session = connection.create_session(None).await.unwrap();
         let barrier = std::sync::Barrier::new(2);
@@ -247,8 +239,6 @@ fn new_terminal_clients_receive_a_screen_snapshot_before_live_output() {
     server.runtime.block_on(async {
         let connection = Connection::connect(&server.endpoint, &server.api_key, None)
             .await
-            .unwrap()
-            .for_workspace_session(&server.session_id)
             .unwrap();
         let session = connection.create_session(None).await.unwrap();
         let controller = connection
@@ -288,8 +278,6 @@ fn explicit_observers_leave_idle_terminals_uncontrolled() {
     server.runtime.block_on(async {
         let connection = Connection::connect(&server.endpoint, &server.api_key, None)
             .await
-            .unwrap()
-            .for_workspace_session(&server.session_id)
             .unwrap();
         let session = connection.create_session(None).await.unwrap();
         let observer = connection.terminal(session.id.clone(), true).await.unwrap();
@@ -330,15 +318,11 @@ fn api_keys_connect_and_revocation_invalidates_active_clients() {
         );
         let connection = Connection::connect(&server.endpoint, &secret, None)
             .await
-            .unwrap()
-            .for_workspace_session(&server.session_id)
             .unwrap();
         assert!(connection.sessions().await.is_ok());
         let reconnected =
             Connection::connect(&server.endpoint, &secret, Some(connection.server_id()))
                 .await
-                .unwrap()
-                .for_workspace_session(&server.session_id)
                 .unwrap();
         connection.logout().await.unwrap();
         assert!(reconnected.sessions().await.is_ok());
@@ -363,8 +347,6 @@ fn real_client_logs_in_streams_and_reconnects_to_a_real_server() {
         );
         let connection = Connection::connect(&server.endpoint, &server.api_key, None)
             .await
-            .unwrap()
-            .for_workspace_session(&server.session_id)
             .unwrap();
         assert!(connection.sessions().await.unwrap().is_empty());
         assert!(
@@ -440,8 +422,6 @@ fn taking_control_transfers_input_and_sizing_without_recreating_the_session() {
     server.runtime.block_on(async {
         let connection = Connection::connect(&server.endpoint, &server.api_key, None)
             .await
-            .unwrap()
-            .for_workspace_session(&server.session_id)
             .unwrap();
         let session = connection.create_session(None).await.unwrap();
         let original = connection
@@ -521,8 +501,8 @@ fn taking_control_transfers_input_and_sizing_without_recreating_the_session() {
 fn shared_layout_revisions_reject_stale_client_writes() {
     let server = Server::start();
     server.runtime.block_on(async {
-    let first = Connection::connect(&server.endpoint, &server.api_key, None).await.unwrap().for_workspace_session(&server.session_id).unwrap();
-    let second = Connection::connect(&server.endpoint, &server.api_key, None).await.unwrap().for_workspace_session(&server.session_id).unwrap();
+    let first = Connection::connect(&server.endpoint, &server.api_key, None).await.unwrap();
+    let second = Connection::connect(&server.endpoint, &server.api_key, None).await.unwrap();
     let initial = first.workspace_layout().await.unwrap();
     assert_eq!(initial.revision, 0);
     assert!(initial.snapshot.is_none());

@@ -131,7 +131,7 @@ impl LocalServer {
         let state = ServerState::new(Auth::new(directory.clone()), id.clone())
             .with_shell(config.shell)
             .with_resume(config.resume);
-        state.restore_workspaces().await?;
+        state.restore_workspace().await?;
         let connection = Self {
             id,
             endpoint,

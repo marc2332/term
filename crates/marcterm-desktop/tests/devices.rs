@@ -24,7 +24,6 @@ struct Server {
     id: String,
     endpoint: String,
     api_key: String,
-    session_id: String,
 }
 impl Server {
     fn new() -> Self {
@@ -51,17 +50,6 @@ impl Server {
                 }),
             )
         });
-        let session_id = runtime.block_on(async {
-            let connection = Connection::connect(&endpoint, &api_key, Some(&id))
-                .await
-                .unwrap();
-            let session = connection
-                .create_workspace_session("Test session")
-                .await
-                .unwrap();
-            connection.logout().await.unwrap();
-            session.id
-        });
         Self {
             runtime,
             state,
@@ -70,7 +58,6 @@ impl Server {
             id,
             endpoint,
             api_key,
-            session_id,
         }
     }
     fn profile(&self, name: &str) -> DeviceProfile {
@@ -179,20 +166,6 @@ fn right_click_label(runner: &mut TestingRunner, text: &str) {
 fn remove_device(runner: &mut TestingRunner, device: &str) {
     right_click_label(runner, device);
     click_label(runner, "Remove");
-}
-
-fn manage_sessions(runner: &mut TestingRunner) {
-    runner.poll_n(Duration::from_millis(10), 20);
-    let picker = |runner: &TestingRunner| {
-        runner.find(|node, element| {
-            (element.accessibility().builder.role() == AccessibilityRole::ListBox)
-                .then(|| node.layout().area.center().to_f64())
-        })
-    };
-    runner.click_at(picker(runner).expect("Server picker is missing"));
-    wait_for(runner, |runner| label_exists(runner, "Manage sessions"));
-    click_label(runner, "Manage sessions");
-    wait_for(runner, |runner| label_exists(runner, "Sessions"));
 }
 
 fn paragraph_exists(runner: &TestingRunner, text: &str) -> bool {
@@ -380,11 +353,11 @@ fn sign_in(runner: &mut TestingRunner, api_key: &str) {
     });
     fill_input(runner, "16-character API key", api_key);
     click_label(runner, "Connect");
-    wait_for(runner, |runner| label_exists(runner, "Test session"));
-    runner.poll_n(Duration::from_millis(10), 20);
-    click_label(runner, "Test session");
-    wait_for(runner, |runner| !label_exists(runner, "Sessions"));
-    runner.poll_n(Duration::from_millis(10), 20);
+    wait_for(runner, |runner| {
+        device_status_exists(runner, "New tab")
+            || (label_exists(runner, "New Terminal") && label_exists(runner, "Projects"))
+    });
+    runner.poll_n(Duration::from_millis(10), 25);
 }
 
 #[test]
@@ -419,7 +392,7 @@ fn local_server_button_connects_without_requesting_an_api_key() {
     .0;
     runner.sync_and_update();
     click_label(&mut runner, "Run local server");
-    wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
+    wait_for(&mut runner, |runner| label_exists(runner, "Bots"));
     assert!(!paragraph_exists(&runner, "16-character API key"));
     wait_for(&mut runner, |_| {
         block_on(DeviceProfile::load(&path)).is_ok_and(|profiles| profiles.len() == 1)
@@ -441,7 +414,7 @@ fn local_server_button_connects_without_requesting_an_api_key() {
     assert!(!device_status_exists(&runner, "Disconnect Local server"));
     assert!(!label_exists(&runner, "Disconnected"));
     click_label(&mut runner, "Local server");
-    wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
+    wait_for(&mut runner, |runner| label_exists(runner, "Bots"));
     assert!(!paragraph_exists(&runner, "16-character API key"));
 }
 
@@ -510,7 +483,7 @@ fn api_key_paste_secure_storage_and_restart_reconnection_work() {
     click_action(&mut runner, "Paste from clipboard");
     runner.sync_and_update();
     click_label(&mut runner, "Connect");
-    wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
+    wait_for(&mut runner, |runner| label_exists(runner, "Bots"));
     wait_for(&mut runner, |_| secrets.load(&server.id).unwrap().is_some());
     wait_for(&mut runner, |_| {
         block_on(DeviceProfile::load(&path))
@@ -537,7 +510,7 @@ fn api_key_paste_secure_storage_and_restart_reconnection_work() {
     });
     assert!(secrets.load(&server.id).unwrap().is_some());
     click_label(&mut runner, "Remembered server");
-    wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
+    wait_for(&mut runner, |runner| label_exists(runner, "Bots"));
     assert!(!paragraph_exists(&runner, "16-character API key"));
     drop(runner);
 
@@ -616,10 +589,10 @@ fn stalled_saved_credentials_time_out_and_allow_reconnecting() {
         0
     );
     click_label(&mut runner, "Delayed keyring");
-    wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
+    wait_for(&mut runner, |runner| label_exists(runner, "Bots"));
     assert!(!paragraph_exists(&runner, "16-character API key"));
     runner.poll_n(Duration::from_millis(20), 60);
-    assert!(label_exists(&runner, "Sessions"));
+    assert!(label_exists(&runner, "Bots"));
     assert_eq!(
         server
             .runtime
@@ -806,7 +779,7 @@ fn cancelled_device_dialog_discards_edits_and_errors() {
 }
 
 #[test]
-fn reopening_a_session_reuses_its_existing_terminal() {
+fn reopening_a_device_reuses_its_existing_terminal() {
     let server = Server::new();
     let _runtime_guard = server.runtime.enter();
     let connection = server
@@ -816,8 +789,6 @@ fn reopening_a_session_reuses_its_existing_terminal() {
             &server.api_key,
             Some(&server.id),
         ))
-        .unwrap()
-        .for_workspace_session(&server.session_id)
         .unwrap();
     let current = server
         .runtime
@@ -846,29 +817,22 @@ fn reopening_a_session_reuses_its_existing_terminal() {
         &[server.profile("Restored server")],
     ))
     .unwrap();
-    let mut runner = TestingRunner::new(
-        move || DesktopShell {
-            profile_path: path.clone(),
-        },
-        (1100., 900.).into(),
-        |runner| {
-            runner.provide_root_context(|| {
-                Secrets::with_store(keyring_core::mock::Store::new().unwrap())
-            });
-        },
-        1.,
-    )
-    .0;
+    let secrets = Secrets::with_store(keyring_core::mock::Store::new().unwrap());
+    secrets.save(&server.id, &server.api_key).unwrap();
+    let mut runner = launch_with_secrets(path.clone(), 1100., secrets.clone());
     click_label(&mut runner, "Restored server");
-    sign_in(&mut runner, &server.api_key);
     wait_for(&mut runner, |runner| {
-        label_exists(runner, "Restored terminal")
+        label_exists(runner, "Restored terminal") && server.sessions()[0].controller_attached
     });
-    wait_for(&mut runner, |_| server.sessions()[0].controller_attached);
-    assert!(!label_exists(&runner, "Sessions"));
-    manage_sessions(&mut runner);
-    wait_for(&mut runner, |runner| label_exists(runner, "Test session"));
-    click_label(&mut runner, "Test session");
+    drop(runner);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while server.sessions()[0].controller_attached {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let mut runner = launch_with_secrets(path, 1100., secrets);
+    click_label(&mut runner, "Restored server");
     wait_for(&mut runner, |runner| terminal_count(runner) == 1);
     wait_for(&mut runner, |runner| {
         label_exists(runner, "Restored terminal")
@@ -877,315 +841,6 @@ fn reopening_a_session_reuses_its_existing_terminal() {
     assert_eq!(server.sessions().len(), 1);
     assert_eq!(server.sessions()[0].id, current.id);
     assert_eq!(terminal_count(&runner), 1);
-}
-
-#[test]
-fn home_creates_renames_and_reopens_sessions() {
-    {
-        let server = Server::new();
-        let _runtime_guard = server.runtime.enter();
-        let connection = server
-            .runtime
-            .block_on(Connection::connect(
-                &server.endpoint,
-                &server.api_key,
-                Some(&server.id),
-            ))
-            .unwrap();
-        let mut workspaces = Vec::new();
-        let mut session_ids = Vec::new();
-        for name in ["Work", "Personal"] {
-            let session = server
-                .runtime
-                .block_on(connection.create_workspace_session(name))
-                .unwrap();
-            let scoped = connection.for_workspace_session(&session.id).unwrap();
-            let terminal = server
-                .runtime
-                .block_on(scoped.create_session(None))
-                .unwrap();
-            let revision = server
-                .runtime
-                .block_on(scoped.workspace_layout())
-                .unwrap()
-                .revision;
-            server.runtime.block_on(scoped.save_workspace_layout(revision, serde_json::json!({
-                "started_at": 0, "saved_at": 0, "projects": [], "active_tab": 0,
-                "loose_tabs": [{"id": TabId::new(), "custom_title": format!("{name} terminal"),
-                    "layout": {"Leaf": {"session_id": terminal.id, "cwd": terminal.cwd}}, "active_leaf": 0}]
-            }))).unwrap().unwrap();
-            session_ids.push(session.id);
-            workspaces.push((scoped, terminal.id));
-        }
-        let path = server.directory.path().join("chooser.json");
-        block_on(DeviceProfile::save(
-            &path,
-            &[server.profile("Choice server")],
-        ))
-        .unwrap();
-        let secrets = Secrets::with_store(keyring_core::mock::Store::new().unwrap());
-        let mut runner = launch_with_secrets(path, 1100., secrets);
-        click_label(&mut runner, "Choice server");
-        wait_for(&mut runner, |runner| {
-            paragraph_exists(runner, "16-character API key")
-        });
-        fill_input(&mut runner, "16-character API key", &server.api_key);
-        click_label(&mut runner, "Connect");
-        wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
-        assert!(label_exists(&runner, "just now"));
-        assert!(label_exists(&runner, "New workspace"));
-        assert!(label_exists(&runner, "Work"));
-        assert!(label_exists(&runner, "Personal"));
-        assert!(!label_exists(&runner, "Recent sessions"));
-        assert!(!label_exists(&runner, "Recent projects"));
-        assert!(!paragraph_exists(&runner, "Session name"));
-        assert_eq!(terminal_count(&runner), 0);
-        for (scoped, terminal) in &workspaces {
-            assert!(
-                !server
-                    .runtime
-                    .block_on(scoped.session(terminal))
-                    .unwrap()
-                    .controller_attached
-            );
-        }
-
-        runner.poll_n(Duration::from_millis(10), 20);
-        let action = format!("Open session {}", session_ids[0]);
-        click_action(&mut runner, &action);
-        wait_for(&mut runner, |runner| terminal_count(runner) == 1);
-        assert!(!label_exists(&runner, "Personal terminal"));
-        let (work, terminal) = &workspaces[0];
-        wait_for(&mut runner, |_| {
-            server
-                .runtime
-                .block_on(work.session(terminal))
-                .unwrap()
-                .controller_attached
-        });
-        click_last_label(&mut runner, "Choice server");
-        wait_for(&mut runner, |runner| {
-            label_exists(runner, "Manage sessions")
-        });
-        click_label(&mut runner, "Manage sessions");
-        wait_for(&mut runner, |runner| {
-            label_exists(runner, "Sessions") && terminal_count(runner) == 0
-        });
-        wait_for(&mut runner, |_| {
-            !server
-                .runtime
-                .block_on(work.session(terminal))
-                .unwrap()
-                .controller_attached
-        });
-        assert!(
-            !server
-                .runtime
-                .block_on(work.session(terminal))
-                .unwrap()
-                .exited
-        );
-
-        click_action(&mut runner, &format!("Open session {}", session_ids[1]));
-        wait_for(&mut runner, |runner| terminal_count(runner) == 1);
-        let (personal, terminal) = &workspaces[1];
-        wait_for(&mut runner, |_| {
-            server
-                .runtime
-                .block_on(personal.session(terminal))
-                .unwrap()
-                .controller_attached
-        });
-        assert!(!label_exists(&runner, "Work terminal"));
-        manage_sessions(&mut runner);
-        wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
-        click_action(&mut runner, &format!("Open session {}", session_ids[0]));
-        wait_for(&mut runner, |runner| terminal_count(runner) == 1);
-        assert_eq!(server.runtime.block_on(work.sessions()).unwrap().len(), 1);
-
-        manage_sessions(&mut runner);
-        wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
-        let previous = server
-            .runtime
-            .block_on(connection.workspace_sessions())
-            .unwrap();
-        click_label(&mut runner, "New workspace");
-        wait_for(&mut runner, |runner| terminal_count(runner) == 1);
-        let sessions = server
-            .runtime
-            .block_on(connection.workspace_sessions())
-            .unwrap();
-        assert_eq!(sessions.len(), previous.len() + 1);
-        let created = sessions
-            .iter()
-            .find(|session| !previous.iter().any(|previous| previous.id == session.id))
-            .unwrap();
-        assert_eq!(created.name, "Unnamed session");
-        let scoped = connection.for_workspace_session(&created.id).unwrap();
-        wait_for(&mut runner, |_| {
-            server.runtime.block_on(scoped.sessions()).unwrap().len() == 1
-                && server
-                    .runtime
-                    .block_on(scoped.workspace_layout())
-                    .unwrap()
-                    .snapshot
-                    .is_some()
-        });
-
-        manage_sessions(&mut runner);
-        let action = format!("Open session {}", created.id);
-        wait_for(&mut runner, |runner| {
-            runner
-                .find(|_, element| {
-                    (element.accessibility().builder.label() == Some(action.as_str())).then_some(())
-                })
-                .is_some()
-        });
-        runner.poll_n(Duration::from_millis(10), 20);
-        right_click_label(&mut runner, "Unnamed session");
-        click_label(&mut runner, "Rename");
-        shortcut(
-            &mut runner,
-            "a",
-            if cfg!(target_os = "macos") {
-                Modifiers::META
-            } else {
-                Modifiers::CONTROL
-            },
-        );
-        runner.write_text("Release notes");
-        runner.press_key(Key::Named(NamedKey::Enter));
-        wait_for(&mut runner, |runner| label_exists(runner, "Release notes"));
-        assert_eq!(terminal_count(&runner), 0);
-        click_action(&mut runner, &action);
-        wait_for(&mut runner, |runner| terminal_count(runner) == 1);
-        assert_eq!(
-            server
-                .runtime
-                .block_on(connection.workspace_sessions())
-                .unwrap()
-                .len(),
-            sessions.len()
-        );
-
-        manage_sessions(&mut runner);
-        wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
-        click_label(&mut runner, "New workspace");
-        wait_for(&mut runner, |runner| terminal_count(runner) == 1);
-        assert_eq!(
-            server
-                .runtime
-                .block_on(connection.workspace_sessions())
-                .unwrap()
-                .len(),
-            previous.len() + 2
-        );
-        assert_eq!(server.runtime.block_on(scoped.sessions()).unwrap().len(), 1);
-
-        manage_sessions(&mut runner);
-        right_click_label(&mut runner, "Release notes");
-        click_label(&mut runner, "Remove");
-        click_label(&mut runner, "Cancel");
-        assert!(label_exists(&runner, "Release notes"));
-        right_click_label(&mut runner, "Release notes");
-        click_label(&mut runner, "Remove");
-        wait_for(&mut runner, |runner| label_exists(runner, "Cancel"));
-        click_label(&mut runner, "Remove");
-        wait_for(&mut runner, |runner| !label_exists(runner, "Release notes"));
-        assert!(label_exists(&runner, "Unnamed session"));
-        assert!(label_exists(&runner, "Personal"));
-        assert_eq!(
-            server
-                .runtime
-                .block_on(scoped.sessions())
-                .unwrap_err()
-                .status
-                .map(|status| status.as_u16()),
-            Some(404)
-        );
-    }
-}
-
-#[test]
-fn server_home_lists_a_project_workspace_as_a_session() {
-    let server = Server::new();
-    let _runtime_guard = server.runtime.enter();
-    let project = server.directory.path().join("home-project");
-    let trunk = project.join("trunk");
-    std::fs::create_dir_all(&trunk).unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .arg(&trunk)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let path = server.directory.path().join("styled-home.json");
-    block_on(DeviceProfile::save(
-        &path,
-        &[server.profile("Style server")],
-    ))
-    .unwrap();
-    let mut runner = launch(path, 1100.);
-    click_label(&mut runner, "Style server");
-    sign_in(&mut runner, &server.api_key);
-    click_label(&mut runner, "Open Project");
-    wait_for(&mut runner, |runner| {
-        paragraph_exists(runner, "~/Projects/myproject")
-    });
-    fill_input(
-        &mut runner,
-        "~/Projects/myproject",
-        &project.display().to_string(),
-    );
-    click_label(&mut runner, "Add");
-    wait_for(&mut runner, |runner| {
-        terminal_count(runner) == 1 && server.sessions().len() == 1
-    });
-    let connection = server
-        .runtime
-        .block_on(Connection::connect(
-            &server.endpoint,
-            &server.api_key,
-            Some(&server.id),
-        ))
-        .unwrap();
-    wait_for(&mut runner, |_| {
-        server
-            .runtime
-            .block_on(connection.workspace_sessions())
-            .unwrap()
-            .iter()
-            .any(|session| session.id == server.session_id && session.projects.contains(&project))
-    });
-    let project_session = server
-        .runtime
-        .block_on(connection.workspace_sessions())
-        .unwrap()
-        .into_iter()
-        .find(|session| session.projects.contains(&project))
-        .unwrap();
-    let first_terminal = server.sessions()[0].id.clone();
-    assert!(!label_exists(&runner, "Back to sessions"));
-    runner.poll_n(Duration::from_millis(10), 20);
-    click_last_label(&mut runner, "Style server");
-    wait_for(&mut runner, |runner| {
-        label_exists(runner, "Manage sessions")
-    });
-    click_label(&mut runner, "Manage sessions");
-    wait_for(&mut runner, |runner| label_exists(runner, "Sessions"));
-    assert!(label_exists(&runner, "Test session"));
-    assert!(!label_exists(&runner, "Recent projects"));
-    assert!(!server.sessions()[0].exited);
-    assert_eq!(terminal_count(&runner), 0);
-
-    click_action(&mut runner, &format!("Open session {}", project_session.id));
-    wait_for(&mut runner, |runner| terminal_count(runner) == 1);
-    let terminals = server.sessions();
-    assert_eq!(terminals.len(), 1);
-    assert_eq!(terminals[0].id, first_terminal);
-    assert!(!terminals[0].exited);
 }
 
 #[test]
@@ -1308,9 +963,27 @@ fn original_sidebar_projects_worktrees_tabs_and_splits_use_the_server() {
     );
     assert!(
         std::process::Command::new("git")
+            .current_dir(&trunk)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "Initial commit"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        std::process::Command::new("git")
             .arg("-C")
             .arg(&trunk)
-            .args(["worktree", "add", "--orphan", "-b", "feature"])
+            .args(["worktree", "add", "-b", "feature"])
             .arg(&feature)
             .status()
             .unwrap()
@@ -1326,11 +999,11 @@ fn original_sidebar_projects_worktrees_tabs_and_splits_use_the_server() {
     fill_input(&mut runner, "Build server", "Project server");
     fill_input(&mut runner, "http://127.0.0.1:8787", &server.endpoint);
     sign_in(&mut runner, &server.api_key);
-    assert_eq!(
-        block_on(DeviceProfile::load(&profile_path)).unwrap(),
-        vec![server.profile("Project server")]
-    );
-    click_label(&mut runner, "Open Project");
+    wait_for(&mut runner, |_| {
+        block_on(DeviceProfile::load(&profile_path))
+            .is_ok_and(|profiles| profiles == [server.profile("Project server")])
+    });
+    click_action(&mut runner, "Add project");
     fill_input(
         &mut runner,
         "~/Projects/myproject",
@@ -1338,10 +1011,24 @@ fn original_sidebar_projects_worktrees_tabs_and_splits_use_the_server() {
     );
     click_label(&mut runner, "Add");
     wait_for(&mut runner, |runner| {
-        paragraph_exists(runner, "feature")
-            && terminal_count(runner) == 1
-            && server.sessions().len() == 1
+        label_exists(runner, "server-project") && server.sessions().len() == 1
     });
+    runner.poll_n(Duration::from_millis(16), 20);
+    let heading = runner
+        .find(|node, element| {
+            Label::try_downcast(element)
+                .filter(|label| label.text == "server-project")
+                .map(|_| node.layout().area.center().to_f64())
+        })
+        .unwrap();
+    runner.move_cursor_to(heading);
+    wait_for(&mut runner, |runner| {
+        paragraph_exists(runner, "feature") || device_status_exists(runner, "Show all worktrees")
+    });
+    if device_status_exists(&runner, "Show all worktrees") {
+        click_action(&mut runner, "Show all worktrees");
+    }
+    wait_for(&mut runner, |runner| paragraph_exists(runner, "feature"));
     assert_eq!(PathBuf::from(&server.sessions()[0].cwd), trunk);
     let observer_path = profile_path.clone();
     let observer_key = server.api_key.clone();
@@ -1352,7 +1039,7 @@ fn original_sidebar_projects_worktrees_tabs_and_splits_use_the_server() {
         click_label(&mut observer, "Project server");
         sign_in(&mut observer, &observer_key);
         wait_for(&mut observer, |observer| {
-            terminal_count(observer) == 1 && paragraph_exists(observer, "feature")
+            terminal_count(observer) == 1 && label_exists(observer, "server-project")
         });
     });
     wait_for(&mut runner, |_| observer.is_finished());
@@ -1371,6 +1058,7 @@ fn original_sidebar_projects_worktrees_tabs_and_splits_use_the_server() {
         !label_exists(runner, "Connecting to server…")
     });
     shortcut(&mut runner, "p", Modifiers::ALT);
+    click_label(&mut runner, "Terminal");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 2 && server.sessions().len() == 3
     });
@@ -1397,8 +1085,7 @@ fn original_sidebar_projects_worktrees_tabs_and_splits_use_the_server() {
         server
             .directory
             .path()
-            .join("session-workspaces")
-            .join(&server.session_id)
+            .join("host-workspace")
             .join("layout.json")
             .is_file()
     });
@@ -1406,8 +1093,7 @@ fn original_sidebar_projects_worktrees_tabs_and_splits_use_the_server() {
         server
             .directory
             .path()
-            .join("session-workspaces")
-            .join(&server.session_id)
+            .join("host-workspace")
             .join("projects.json")
             .is_file()
     );
@@ -1421,8 +1107,7 @@ fn original_sidebar_projects_worktrees_tabs_and_splits_use_the_server() {
             server
                 .directory
                 .path()
-                .join("session-workspaces")
-                .join(&server.session_id)
+                .join("host-workspace")
                 .join("layout.json"),
         )
         .is_ok_and(|contents| ids.iter().all(|id| contents.contains(id)))
@@ -1453,8 +1138,7 @@ fn original_sidebar_projects_worktrees_tabs_and_splits_use_the_server() {
             server
                 .directory
                 .path()
-                .join("session-workspaces")
-                .join(&server.session_id)
+                .join("host-workspace")
                 .join("layout.json"),
         )
         .unwrap(),
@@ -1484,7 +1168,7 @@ fn ctrl_wheel_resizes_only_the_desktop_terminal() {
     let mut runner = launch(path, 1100.);
     click_label(&mut runner, "Zoom server");
     sign_in(&mut runner, &server.api_key);
-    click_label(&mut runner, "New Terminal");
+    click_action(&mut runner, "New tab");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1
             && !label_exists(runner, "Connecting to server…")
@@ -1614,7 +1298,7 @@ fn new_terminal_starts_with_its_measured_viewport_size() {
     wait_for(&mut runner, |runner| label_exists(runner, "Local server"));
     click_label(&mut runner, "Local server");
     sign_in(&mut runner, &server.api_key);
-    click_label(&mut runner, "New Terminal");
+    click_action(&mut runner, "New tab");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1
             && !label_exists(runner, "Connecting to server…")
@@ -1661,7 +1345,7 @@ fn terminal_output_burst_reaches_the_latest_title() {
     let mut runner = launch(path, 390.);
     click_label(&mut runner, "Local server");
     sign_in(&mut runner, &server.api_key);
-    click_label(&mut runner, "New Terminal");
+    click_action(&mut runner, "New tab");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1 && !label_exists(runner, "Connecting to server…")
     });
@@ -1697,7 +1381,6 @@ fn android_keyboard_focus_and_toolbar_update_the_active_terminal() {
     let (mut runner, mut keyboard_height, requests) = launch_android(path);
     click_label(&mut runner, "Phone server");
     sign_in(&mut runner, &server.api_key);
-    click_label(&mut runner, "Session");
     click_label(&mut runner, "New Terminal");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1 && !label_exists(runner, "Connecting to server…")
@@ -1864,7 +1547,7 @@ fn original_workspace_and_sessions_survive_switching_servers() {
     let mut runner = launch(path, 1100.);
     click_label(&mut runner, "Device Alpha");
     sign_in(&mut runner, &first.api_key);
-    click_label(&mut runner, "New Terminal");
+    click_action(&mut runner, "New tab");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1 && first.sessions().len() == 1
     });
@@ -1900,7 +1583,7 @@ fn original_workspace_and_sessions_survive_switching_servers() {
     assert!(!label_exists(&runner, "Disconnect device"));
     click_label(&mut runner, "Device Beta");
     sign_in(&mut runner, &second.api_key);
-    click_label(&mut runner, "New Terminal");
+    click_action(&mut runner, "New tab");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1 && second.sessions().len() == 1
     });
@@ -1941,8 +1624,6 @@ fn original_workspace_and_sessions_survive_switching_servers() {
     click_label(&mut runner, "Device Alpha");
     wait_for(&mut runner, |runner| terminal_count(runner) == 1);
     assert_eq!(first.sessions()[0].id, first_id);
-    manage_sessions(&mut runner);
-    assert_eq!(terminal_count(&runner), 0);
 }
 
 #[test]
@@ -1959,7 +1640,7 @@ fn reopening_the_only_client_automatically_controls_its_existing_terminal() {
     let mut runner = launch_with_secrets(path.clone(), 1100., secrets.clone());
     click_label(&mut runner, "Reopened server");
     sign_in(&mut runner, &server.api_key);
-    click_label(&mut runner, "New Terminal");
+    click_action(&mut runner, "New tab");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1
             && server.sessions().len() == 1
@@ -1983,11 +1664,6 @@ fn reopening_the_only_client_automatically_controls_its_existing_terminal() {
         device_status_exists(runner, "Connected")
     });
     click_label(&mut runner, "Reopened server");
-    let session_action = format!("Open session {}", server.session_id);
-    wait_for(&mut runner, |runner| {
-        device_status_exists(runner, &session_action)
-    });
-    click_action(&mut runner, &session_action);
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1
             && server.sessions()[0].controller_attached
@@ -2079,8 +1755,6 @@ fn observed_terminal_can_take_control_and_fit_its_own_viewport() {
             &server.api_key,
             Some(&server.id),
         ))
-        .unwrap()
-        .for_workspace_session(&server.session_id)
         .unwrap();
     let session = server
         .runtime
@@ -2189,7 +1863,6 @@ fn simulated_android_context_menu_can_close_and_sleep() {
     secrets.save(&server.id, &server.api_key).unwrap();
     let (mut runner, _, _) = launch_android_with_secrets(path, secrets);
     click_label(&mut runner, "Touch server");
-    click_label(&mut runner, "Test session");
     click_label(&mut runner, "New Terminal");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1
@@ -2236,8 +1909,6 @@ fn simulated_android_context_menu_can_close_and_sleep() {
     server.runtime.block_on(async {
         let connection = Connection::connect(&server.endpoint, &server.api_key, Some(&server.id))
             .await
-            .unwrap()
-            .for_workspace_session(&server.session_id)
             .unwrap();
         let control = connection.control().await;
         let session = connection
@@ -2302,8 +1973,6 @@ fn desktop_sidebar_tab_menu_requires_right_click_instead_of_long_press() {
             &server.api_key,
             Some(&server.id),
         ))
-        .unwrap()
-        .for_workspace_session(&server.session_id)
         .unwrap();
     wait_for(&mut runner, |_| {
         server
@@ -2455,7 +2124,7 @@ fn connected_clients_share_new_splits_concurrent_edits_and_panel_closures() {
     let mut runner = launch(phone_path, 1100.);
     click_label(&mut runner, "Phone");
     sign_in(&mut runner, &server.api_key);
-    click_label(&mut runner, "New Terminal");
+    click_action(&mut runner, "New tab");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1 && server.sessions().len() == 1
     });
@@ -2572,7 +2241,7 @@ fn panel_expansion_preserves_layout_and_terminal_sessions() {
     let mut runner = launch(path, 1100.);
     click_label(&mut runner, "Expand server");
     sign_in(&mut runner, &server.api_key);
-    click_label(&mut runner, "New Terminal");
+    click_action(&mut runner, "New tab");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 1 && !label_exists(runner, "Connecting to server…")
     });
@@ -2826,14 +2495,12 @@ fn android_selects_each_leaf_of_a_desktop_split_without_changing_the_layout() {
             &server.api_key,
             Some(&server.id),
         ))
-        .unwrap()
-        .for_workspace_session(&server.session_id)
         .unwrap();
 
     let mut desktop = launch(desktop_path, 1100.);
     click_label(&mut desktop, "Desktop server");
     sign_in(&mut desktop, &server.api_key);
-    click_label(&mut desktop, "New Terminal");
+    click_action(&mut desktop, "New tab");
     wait_for(&mut desktop, |runner| {
         terminal_count(runner) == 1 && server.sessions().len() == 1
     });

@@ -52,12 +52,8 @@ impl ClientNavigation {
             .current()
             .is_some_and(|device| device.workspace.is_some());
 
-        if has_workspace != current.is_workspace() {
-            self.router.replace(if has_workspace {
-                Route::Workspace
-            } else {
-                Route::Sessions
-            });
+        if !has_workspace && current.is_workspace() {
+            self.router.replace(Route::Devices);
         }
     }
 
@@ -65,12 +61,9 @@ impl ClientNavigation {
         self.dialog.read().clone()
     }
 
-    pub fn session_guard(self) -> impl Fn() -> bool + use<> {
+    pub fn selection_guard(self) -> impl Fn() -> bool + use<> {
         let generation = *self.generation.peek();
-        move || {
-            *self.generation.peek() == generation
-                && self.router.current::<Route>() != Route::Devices
-        }
+        move || *self.generation.peek() == generation
     }
 
     pub fn show_devices(self) {
@@ -91,18 +84,14 @@ impl ClientNavigation {
     pub fn connected(self) {
         self.close_dialog();
         if self.router.current::<Route>() == Route::Devices {
-            self.router.push(Route::Sessions);
+            self.router.push(Route::Workspace);
         } else {
-            self.router.replace(Route::Sessions);
+            self.router.replace(Route::Workspace);
         }
     }
 
     pub fn select(self, client: ClientContext, id: String) {
         self.close_dialog();
-        if self.router.current::<Route>() == Route::Devices {
-            self.router.push(Route::Sessions);
-        }
-
         if id.ends_with(":local")
             && client
                 .peek()
@@ -113,13 +102,13 @@ impl ClientNavigation {
             self.run_local_server(client, launcher);
             return;
         }
-        let current = self.session_guard();
+        let current = self.selection_guard();
         client.select(id, move |result| {
-            if let Err(profile) = result
-                && current()
-                && self.dialog.peek().is_none()
-            {
-                self.edit_device(profile);
+            if current() && self.dialog.peek().is_none() {
+                match result {
+                    Ok(()) => self.connected(),
+                    Err(profile) => self.edit_device(profile),
+                }
             }
         });
     }

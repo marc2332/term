@@ -11,8 +11,7 @@ pub use agents::{
 };
 pub use tab_id::TabId;
 pub use workspace::{
-    WorkspaceCommand, WorkspaceLayout, WorkspacePanel, WorkspaceProject, WorkspaceSessionInfo,
-    WorkspaceTab,
+    WorkspaceCommand, WorkspaceLayout, WorkspacePanel, WorkspaceProject, WorkspaceTab,
 };
 
 pub use control::{
@@ -25,7 +24,7 @@ pub use codec::{ConnectionEvent, DecodeError, EncodedFrame, ServerMessage};
 pub use event::{SharedTerminalEvent, TerminalEvent};
 use serde::{Deserialize, Serialize};
 
-pub const API_PROTOCOL_VERSION: u64 = 5;
+pub const API_PROTOCOL_VERSION: u64 = 6;
 pub const BINARY_PROTOCOL: &str = "marcterm.binary.v1";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -127,9 +127,6 @@ impl Component for ClientView {
         let environment = environment.read();
         let model = client.read();
         let workspace = model.current().and_then(|device| device.workspace.clone());
-        let connected = model
-            .current()
-            .is_some_and(|device| device.connection.is_some());
         let keyboard_height = *environment.keyboard_height.read();
         let insets = *environment.safe_area.read();
         let bar_background = theme.read().color(ColorRole::SurfaceTertiary);
@@ -137,12 +134,6 @@ impl Component for ClientView {
             && (route.workspace() || active == Some(NavDestination::Settings))
         {
             &[NavDestination::Session, NavDestination::Settings]
-        } else if connected {
-            &[
-                NavDestination::Devices,
-                NavDestination::Sessions,
-                NavDestination::Settings,
-            ]
         } else {
             &[NavDestination::Devices, NavDestination::Settings]
         };

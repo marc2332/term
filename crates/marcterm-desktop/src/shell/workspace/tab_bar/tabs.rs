@@ -47,6 +47,7 @@ pub(crate) struct TabButton {
     pub(crate) custom_title: String,
     pub(crate) is_active: bool,
     pub(crate) collapsed: bool,
+    pub(crate) height: f32,
     /// Member of a tab group, indented under its header.
     pub(crate) in_group: bool,
 }
@@ -217,7 +218,7 @@ impl Component for TabButton {
 
         rect()
             .width(Size::fill())
-            .height(Size::px(if self.collapsed { 28. } else { 31. }))
+            .height(Size::px(self.height))
             .padding((0., 0., 0., indent))
             .on_pointer_over(on_pointer_over)
             .on_pointer_out(on_pointer_out)

@@ -1,3 +1,5 @@
+use axum::extract::State;
+
 mod cache;
 mod listing;
 mod worktree_management;
@@ -10,7 +12,6 @@ use serde_json::Value;
 
 pub(crate) use crate::api::projects::cache::{WorktreeCache, WorktreeSubscription};
 use crate::api::{ApiError, ServerState};
-use crate::workspaces::SessionState;
 
 pub(super) fn routes() -> Router<ServerState> {
     Router::new()
@@ -68,7 +69,7 @@ pub struct WorktreeRequest {
 }
 
 async fn worktrees(
-    state: SessionState,
+    State(state): State<ServerState>,
     Json(request): Json<WorktreeRequest>,
 ) -> Result<Json<Vec<Worktree>>, ApiError> {
     let main = ProjectPath::resolve(&request.main)?;

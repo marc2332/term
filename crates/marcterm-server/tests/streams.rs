@@ -47,7 +47,6 @@ impl StreamFixture {
         let auth = Auth::new(directory.path().into());
         let token = auth.login_api_key(&secret).await.unwrap();
         let state = ServerState::new(auth, random_id());
-        let workspace = state.create_workspace_session("Stream test").await.unwrap();
         let server_state = state.clone();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -64,7 +63,6 @@ impl StreamFixture {
         let created: Value = reqwest::Client::new()
             .post(format!("http://{address}/api/sessions"))
             .bearer_auth(&token)
-            .header("x-marcterm-session", &workspace.id)
             .json(&json!({"shell": "sh", "cwd": directory.path(), "rows": 24, "columns": 80}))
             .send()
             .await
@@ -87,9 +85,6 @@ impl StreamFixture {
         request
             .headers_mut()
             .insert("authorization", format!("Bearer {token}").parse().unwrap());
-        request
-            .headers_mut()
-            .insert("x-marcterm-session", workspace.id.parse().unwrap());
         if binary {
             request.headers_mut().insert(
                 "sec-websocket-protocol",

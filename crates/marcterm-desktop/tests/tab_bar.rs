@@ -224,14 +224,9 @@ impl ArchiveFixture {
         sidebar.wait_for(|sidebar| sidebar.paragraph_exists("16-character API key"));
         sidebar.fill_input("16-character API key", &self.api_key);
         sidebar.click_label("Connect");
-        sidebar.wait_for(|sidebar| sidebar.label_exists("New workspace"));
+        sidebar.wait_for(|sidebar| sidebar.action_exists("Add project"));
         sidebar.0.poll_n(Duration::from_millis(16), 20);
-        if sidebar.label_exists("Unnamed session") {
-            sidebar.click_label("Unnamed session");
-        } else {
-            sidebar.click_label("New workspace");
-            sidebar.wait_for(|sidebar| !sidebar.label_exists("New workspace"));
-            sidebar.0.poll_n(Duration::from_millis(16), 20);
+        if !sidebar.label_exists("project") {
             sidebar.click_action("Add project");
             sidebar.wait_for(|sidebar| sidebar.paragraph_exists("~/Projects/myproject"));
             sidebar.fill_input(
@@ -245,16 +240,15 @@ impl ArchiveFixture {
     }
 
     fn groups(&self) -> serde_json::Value {
-        std::fs::read_dir(self.directory.path().join("session-workspaces"))
-            .ok()
-            .and_then(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .find_map(|entry| std::fs::read(entry.path().join("project-prefs.json")).ok())
-            })
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .and_then(|entries| entries.get(0)?.get("groups").cloned())
-            .unwrap_or_else(|| serde_json::json!([]))
+        std::fs::read(
+            self.directory
+                .path()
+                .join("host-workspace/project-prefs.json"),
+        )
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|entries| entries.get(0)?.get("groups").cloned())
+        .unwrap_or_else(|| serde_json::json!([]))
     }
 
     fn archived(&self) -> Vec<String> {
@@ -657,10 +651,7 @@ fn worktree_agent_checkout_moves_the_same_live_panel_without_confirmation() {
     sidebar.wait_for(|_| terminal_with_socket().is_some());
     let (terminal, socket) = terminal_with_socket().unwrap();
     let worktree = fixture.directory.path().join("project/three");
-    let scoped = fixture.runtime.block_on(async {
-        let workspaces = connection.workspace_sessions().await.unwrap();
-        connection.for_workspace_session(&workspaces[0].id).unwrap()
-    });
+    let scoped = fixture.runtime.block_on(async { connection });
     let snapshot = || {
         fixture
             .runtime
@@ -1203,9 +1194,7 @@ fn worktree_agent_saves_a_multiline_command_as_literal_arguments_without_launchi
         let connection = Connection::connect(&fixture.endpoint, &fixture.api_key, None)
             .await
             .unwrap();
-        let workspaces = connection.workspace_sessions().await.unwrap();
-        let workspace = connection.for_workspace_session(&workspaces[0].id).unwrap();
-        let catalog = workspace.agent_catalog().await.unwrap();
+        let catalog = connection.agent_catalog().await.unwrap();
         let profile = connection
             .agent_profile(catalog.profiles[0].id)
             .await

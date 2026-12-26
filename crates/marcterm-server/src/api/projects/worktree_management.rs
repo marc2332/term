@@ -76,30 +76,21 @@ impl ServerState {
                 requested.insert(path);
             }
         }
-        let sessions: Vec<_> = self
-            .workspace_sessions
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect();
-        for session in sessions {
-            let workspace = session.layout.lock().await.workspace()?;
-            for tab in workspace
-                .projects
-                .into_iter()
-                .flat_map(|project| project.tabs)
+        let workspace = self.layout.lock().await.workspace()?;
+        for tab in workspace
+            .projects
+            .into_iter()
+            .flat_map(|project| project.tabs)
+        {
+            if tab.layout.agents().next().is_some()
+                && let Some(path) = tab.worktree
+                && let Ok(path) = tokio::fs::canonicalize(path).await
+                && requested.contains(&path)
             {
-                if tab.layout.agents().next().is_some()
-                    && let Some(path) = tab.worktree
-                    && let Ok(path) = tokio::fs::canonicalize(path).await
-                    && requested.contains(&path)
-                {
-                    return Err(ApiError(
-                        StatusCode::CONFLICT,
-                        "Close bot panels using this worktree before archiving it".into(),
-                    ));
-                }
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "Close bot panels using this worktree before archiving it".into(),
+                ));
             }
         }
         Ok(())

@@ -1,8 +1,9 @@
+use axum::extract::State;
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::workspaces::SessionState;
 use axum::Json;
 use axum::extract::Path;
 use axum::http::StatusCode;
@@ -51,12 +52,12 @@ struct StoredLayout {
     layout: SharedLayout,
 }
 
-pub async fn load_layout(state: SessionState) -> Json<SharedLayout> {
+pub async fn load_layout(State(state): State<ServerState>) -> Json<SharedLayout> {
     Json(state.layout.lock().await.clone())
 }
 
 pub async fn save_layout(
-    state: SessionState,
+    State(state): State<ServerState>,
     Json(update): Json<LayoutUpdate>,
 ) -> Result<(StatusCode, Json<SharedLayout>), ApiError> {
     let (accepted, layout) = SharedLayout::update(&state, update.revision, update.snapshot).await?;
@@ -71,7 +72,7 @@ pub async fn save_layout(
 }
 
 impl SharedLayout {
-    pub(crate) async fn load(state: &SessionState) -> Result<(), String> {
+    pub(crate) async fn load(state: &ServerState) -> Result<(), String> {
         let path = state.workspace_directory().join("layout.json");
         let layout = tokio::task::spawn_blocking(move || match std::fs::read(path) {
             Ok(bytes) => {
@@ -133,7 +134,7 @@ impl SharedLayout {
 
     pub(crate) async fn commit(
         &mut self,
-        state: &SessionState,
+        state: &ServerState,
         mut candidate: Self,
     ) -> Result<Self, ApiError> {
         candidate.revision = self
@@ -160,7 +161,7 @@ impl SharedLayout {
     }
 
     pub(crate) async fn register_terminal(
-        state: &SessionState,
+        state: &ServerState,
         id: &str,
         previous: Option<&str>,
         require_previous: bool,
@@ -261,7 +262,7 @@ impl SharedLayout {
     }
 
     pub(crate) async fn publish_agent(
-        state: &SessionState,
+        state: &ServerState,
         target: &AgentTarget,
         agent: AgentPanel,
         cwd: PathBuf,
@@ -285,7 +286,7 @@ impl SharedLayout {
 
     #[cfg(unix)]
     pub(crate) async fn update_agent(
-        state: &SessionState,
+        state: &ServerState,
         terminal: &str,
         update: impl FnOnce(&mut WorkspaceLayout) -> Result<bool, String>,
     ) -> Result<(), ApiError> {
@@ -305,7 +306,7 @@ impl SharedLayout {
     }
 
     pub(crate) async fn move_agent(
-        state: &SessionState,
+        state: &ServerState,
         terminal: &str,
         project: &PathBuf,
         worktree: PathBuf,
@@ -332,7 +333,7 @@ impl SharedLayout {
     }
 
     pub(crate) async fn command(
-        state: &SessionState,
+        state: &ServerState,
         command: WorkspaceCommand,
     ) -> Result<Self, ApiError> {
         let state = state.clone();
@@ -342,7 +343,7 @@ impl SharedLayout {
     }
 
     async fn command_inner(
-        state: &SessionState,
+        state: &ServerState,
         command: WorkspaceCommand,
     ) -> Result<Self, ApiError> {
         let mut layout = state.layout.lock().await;
@@ -403,7 +404,7 @@ impl SharedLayout {
     }
 
     pub(crate) async fn update(
-        state: &SessionState,
+        state: &ServerState,
         revision: u64,
         snapshot: Value,
     ) -> Result<(bool, Self), ApiError> {
@@ -414,7 +415,7 @@ impl SharedLayout {
     }
 
     async fn update_inner(
-        state: &SessionState,
+        state: &ServerState,
         revision: u64,
         mut snapshot: Value,
     ) -> Result<(bool, Self), ApiError> {
@@ -466,7 +467,9 @@ impl SharedLayout {
 
 const FILES: [&str; 3] = ["projects.json", "project-prefs.json", "archived.json"];
 
-pub async fn load_files(state: SessionState) -> Result<Json<Map<String, Value>>, ApiError> {
+pub async fn load_files(
+    State(state): State<ServerState>,
+) -> Result<Json<Map<String, Value>>, ApiError> {
     tokio::task::spawn_blocking(move || {
         let directory = state.workspace_directory();
         let mut documents = Map::new();
@@ -489,7 +492,7 @@ pub async fn load_files(state: SessionState) -> Result<Json<Map<String, Value>>,
 }
 
 pub async fn save_file(
-    state: SessionState,
+    State(state): State<ServerState>,
     Path(name): Path<String>,
     Json(value): Json<Value>,
 ) -> Result<StatusCode, ApiError> {

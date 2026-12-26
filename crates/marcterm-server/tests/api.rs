@@ -31,26 +31,6 @@ async fn call(
         .header("content-type", "application/json");
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
-        if path.starts_with("/api/sessions")
-            || path == "/api/workspace"
-            || path.starts_with("/api/workspace/")
-        {
-            let response = application
-                .clone()
-                .oneshot(
-                    Request::get("/api/workspaces")
-                        .header("authorization", format!("Bearer {token}"))
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
-            let sessions: Value = serde_json::from_slice(&bytes).unwrap();
-            if let Some(id) = sessions[0]["id"].as_str() {
-                request = request.header("x-marcterm-session", id);
-            }
-        }
     }
     let response = application
         .clone()
@@ -81,25 +61,6 @@ async fn sign_in(application: &Router, secret: &str) -> String {
     .await;
     assert_eq!(status, StatusCode::OK);
     let token = body["token"].as_str().unwrap().to_owned();
-    let (_, sessions) = call(
-        application,
-        "GET",
-        "/api/workspaces",
-        Some(&token),
-        Value::Null,
-    )
-    .await;
-    if sessions.as_array().unwrap().is_empty() {
-        let (status, _) = call(
-            application,
-            "POST",
-            "/api/workspaces",
-            Some(&token),
-            json!({"name": "API test"}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED);
-    }
     token
 }
 
@@ -194,24 +155,8 @@ async fn shared_layout_preserves_snapshots_and_rejects_stale_updates() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved, json!({"revision": 1, "snapshot": snapshot}));
-    let (_, sessions) = call(
-        &application,
-        "GET",
-        "/api/workspaces",
-        Some(&token),
-        Value::Null,
-    )
-    .await;
-    let session_id = sessions[0]["id"].as_str().unwrap();
     let persisted: Value = serde_json::from_slice(
-        &std::fs::read(
-            directory
-                .path()
-                .join("session-workspaces")
-                .join(session_id)
-                .join("layout.json"),
-        )
-        .unwrap(),
+        &std::fs::read(directory.path().join("host-workspace").join("layout.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(persisted["version"], 1);
@@ -312,7 +257,10 @@ async fn authentication_is_required_and_rotation_revokes_tokens() {
     let token = sign_in(&application, &secret).await;
     let (status, info) = call(&application, "GET", "/api/info", Some(&token), Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(info["protocol_version"], 2);
+    assert_eq!(
+        info["protocol_version"],
+        marcterm_protocol::API_PROTOCOL_VERSION
+    );
     assert_eq!(
         call(
             &application,
@@ -419,15 +367,6 @@ async fn real_shell_streams_resizes_and_survives_detachment() {
         }
     }
     let _cleanup = Cleanup(session.clone());
-    let (_, sessions) = call(
-        &application,
-        "GET",
-        "/api/workspaces",
-        Some(&token),
-        Value::Null,
-    )
-    .await;
-    let workspace_id = sessions[0]["id"].as_str().unwrap().to_owned();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -439,9 +378,6 @@ async fn real_shell_streams_resizes_and_survives_detachment() {
         request
             .headers_mut()
             .insert("authorization", format!("Bearer {token}").parse().unwrap());
-        request
-            .headers_mut()
-            .insert("x-marcterm-session", workspace_id.parse().unwrap());
         request
     };
     let (mut socket, _) = tokio_tungstenite::connect_async(make_request())

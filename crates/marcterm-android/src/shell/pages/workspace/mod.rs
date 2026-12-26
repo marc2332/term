@@ -13,7 +13,7 @@ use marcterm_ui::ModalHost;
 use marcterm_ui::state::AppChannel;
 use marcterm_ui::workspace::current_backend;
 
-use crate::shell::{pages::sessions::Sessions, routes::Route};
+use crate::shell::{pages::devices::Devices, routes::Route};
 
 #[derive(PartialEq)]
 pub(in crate::shell) struct WorkspaceView;
@@ -22,7 +22,7 @@ impl Component for WorkspaceView {
     fn render(&self) -> impl IntoElement {
         let backend = use_hook(current_backend);
         if backend.is_none() {
-            return Sessions.into_element();
+            return Devices.into_element();
         }
 
         rect()

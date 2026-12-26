@@ -12,8 +12,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
 
 use crate::api::ApiError;
+use crate::api::ServerState;
 use crate::workspace::SharedLayout;
-use crate::workspaces::SessionState;
 
 const MAX_REPORT_BYTES: usize = 4096;
 
@@ -70,9 +70,8 @@ impl CheckoutSocket {
         )]
     }
 
-    pub(crate) fn listen(self, state: &SessionState, terminal: String) -> CheckoutChannel {
-        let server = state.server.downgrade();
-        let workspace = state.info.id.clone();
+    pub(crate) fn listen(self, state: &ServerState, terminal: String) -> CheckoutChannel {
+        let server = state.downgrade();
         let Self {
             directory,
             listener,
@@ -81,10 +80,9 @@ impl CheckoutSocket {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let result = async {
                     let report = Self::read_report(&mut stream).await?;
-                    let server = server.upgrade().ok_or_else(|| {
+                    let state = server.upgrade().ok_or_else(|| {
                         ApiError::bad_request("Marcterm server is no longer available")
                     })?;
-                    let state = server.session_state(&workspace).await?;
                     match report {
                         PanelReport::Checkout { worktree } => {
                             if worktree.chars().any(char::is_control)
@@ -161,7 +159,7 @@ impl Drop for CheckoutChannel {
     }
 }
 
-impl SessionState {
+impl ServerState {
     async fn move_agent_to_checkout(
         &self,
         terminal: &str,

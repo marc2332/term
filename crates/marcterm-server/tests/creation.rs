@@ -22,7 +22,6 @@ struct CreationFixture {
     application: Router,
     token: String,
     key_id: String,
-    session_id: String,
 }
 
 impl Drop for CreationFixture {
@@ -44,11 +43,6 @@ impl CreationFixture {
         let state = ServerState::new(Auth::new(directory.path().into()), random_id())
             .with_shell(Some("/bin/sh".into()));
         let token = state.auth.login_api_key(&secret).await.unwrap();
-        let session_id = state
-            .create_workspace_session("Creation test")
-            .await
-            .unwrap()
-            .id;
         let application = router(state.clone());
         Self {
             directory,
@@ -56,7 +50,6 @@ impl CreationFixture {
             application,
             token,
             key_id: key.id,
-            session_id,
         }
     }
 
@@ -67,7 +60,6 @@ impl CreationFixture {
                 Request::post("/api/sessions")
                     .header("content-type", "application/json")
                     .header("authorization", format!("Bearer {}", self.token))
-                    .header("x-marcterm-session", &self.session_id)
                     .body(Body::from("{}"))
                     .unwrap(),
             )

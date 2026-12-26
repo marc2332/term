@@ -17,7 +17,6 @@ struct Fixture {
     directory: tempfile::TempDir,
     state: ServerState,
     token: String,
-    workspace: String,
 }
 
 impl Fixture {
@@ -28,31 +27,15 @@ impl Fixture {
             .unwrap();
         let state = ServerState::new(Auth::new(directory.path().into()), random_id());
         let token = state.auth.login_api_key(&secret).await.unwrap();
-        let workspace = state
-            .create_workspace_session("Bots test")
-            .await
-            .unwrap()
-            .id;
         Self {
             directory,
             state,
             token,
-            workspace,
         }
     }
 
     async fn request(&self, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
-        self.request_in(&self.workspace, method, path, body).await
-    }
-
-    async fn request_in(
-        &self,
-        workspace: &str,
-        method: Method,
-        path: &str,
-        body: Value,
-    ) -> (StatusCode, Value) {
-        let response = self.response(workspace, method, path, body).await;
+        let response = self.response(method, path, body).await;
         let status = response.status();
         let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         (
@@ -65,18 +48,11 @@ impl Fixture {
         )
     }
 
-    async fn response(
-        &self,
-        workspace: &str,
-        method: Method,
-        path: &str,
-        body: Value,
-    ) -> axum::response::Response {
+    async fn response(&self, method: Method, path: &str, body: Value) -> axum::response::Response {
         let mut request = Request::builder()
             .method(method)
             .uri(path)
-            .header("content-type", "application/json")
-            .header("x-marcterm-session", workspace);
+            .header("content-type", "application/json");
         if !self.token.is_empty() {
             request = request.header("authorization", format!("Bearer {}", self.token));
         }
@@ -161,12 +137,7 @@ async fn discarded_launch_response_is_recoverable_without_a_second_pty() {
     let launch = json!({"target": {"type": "standalone"}, "panel_id": panel_id, "profile_id": profile["id"]});
     drop(
         fixture
-            .response(
-                &fixture.workspace,
-                Method::POST,
-                "/api/sessions/agents",
-                launch.clone(),
-            )
+            .response(Method::POST, "/api/sessions/agents", launch.clone())
             .await,
     );
     assert_eq!(
@@ -204,7 +175,7 @@ fn git(directory: &Path, arguments: &[&str]) {
 }
 
 #[tokio::test]
-async fn stale_source_and_cross_workspace_archive_do_not_misplace_bot() {
+async fn stale_source_and_archive_do_not_misplace_bot() {
     let fixture = Fixture::new().await;
     let root = fixture.directory.path().join("project");
     let checkout = fixture.directory.path().join("checkout");
@@ -281,19 +252,13 @@ async fn stale_source_and_cross_workspace_archive_do_not_misplace_bot() {
         saved
     );
 
-    let other = fixture
-        .state
-        .create_workspace_session("Archive workspace")
-        .await
-        .unwrap();
     let (launched, archived) = tokio::join!(
         fixture.request(
             Method::POST,
             "/api/sessions/agents",
             launch(shell["id"].as_str().unwrap())
         ),
-        fixture.request_in(
-            &other.id,
+        fixture.request(
             Method::POST,
             "/api/projects/archive",
             json!({"main": root, "worktrees": [checkout], "force": true})

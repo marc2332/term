@@ -19,7 +19,6 @@ impl ControlTransport {
     pub async fn run(
         endpoint: String,
         token: String,
-        workspace_session: Option<String>,
         commands: async_channel::Receiver<Outbound>,
         state: watch::Sender<ControlState>,
         mut stopped: watch::Receiver<bool>,
@@ -43,12 +42,6 @@ impl ControlTransport {
                         .parse()
                         .map_err(|_| "Invalid authentication token")?,
                 );
-                if let Some(id) = &workspace_session {
-                    request.headers_mut().insert(
-                        "x-marcterm-session",
-                        id.parse().map_err(|_| "Invalid session ID")?,
-                    );
-                }
                 request.headers_mut().insert(
                     "sec-websocket-protocol",
                     CONTROL_PROTOCOL

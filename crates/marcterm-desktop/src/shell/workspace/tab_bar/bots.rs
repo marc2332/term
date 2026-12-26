@@ -30,7 +30,6 @@ const PANEL_ICON_GAP: f32 = 6.;
 pub(super) enum BotRow {
     Header {
         expanded: bool,
-        compact: bool,
     },
     Profile {
         profile: AgentProfileSummary,
@@ -60,10 +59,10 @@ pub(super) enum BotRow {
 }
 
 impl BotRow {
-    pub fn append_catalog(items: &mut Vec<SidebarItem>, state: &AppState, compact: bool) {
+    pub fn append_catalog(items: &mut Vec<SidebarItem>, state: &AppState) {
         let expanded = state.bots.expanded;
-        items.push(SidebarItem::Bot(Self::Header { expanded, compact }));
-        if !expanded || compact {
+        items.push(SidebarItem::Bot(Self::Header { expanded }));
+        if !expanded {
             return;
         }
         let catalog = &state.bots.catalog;
@@ -241,7 +240,7 @@ impl Component for BotRow {
         let height = self.height(scale);
 
         let content = match self.clone() {
-            Self::Header { expanded, compact } => section_button()
+            Self::Header { expanded } => section_button()
                 .on_press(move |_| {
                     let expanded = !station.peek().bots.expanded;
                     bots.write().bots.expanded = expanded;
@@ -253,7 +252,7 @@ impl Component for BotRow {
                     section_heading(
                         "Bots".into(),
                         !expanded,
-                        compact,
+                        false,
                         Some(
                             profile_icon(BotIcon::new(AgentIcon::Robot, None))
                                 .width(Size::px(14.))
@@ -263,17 +262,15 @@ impl Component for BotRow {
                     )
                     .height(Size::fill())
                     .a11y_alt("Toggle bots")
-                    .maybe(!compact, |row| {
-                        row.child(hover_action_slot(
-                            hovered,
-                            SvgViewer::new(lucide::circle_plus()),
-                            "Add bot",
-                            move |event| {
-                                event.stop_propagation();
-                                BotEditorHost::add(station);
-                            },
-                        ))
-                    }),
+                    .child(hover_action_slot(
+                        hovered,
+                        SvgViewer::new(lucide::circle_plus()),
+                        "Add bot",
+                        move |event| {
+                            event.stop_propagation();
+                            BotEditorHost::add(station);
+                        },
+                    )),
                 )
                 .into_element(),
             Self::Profile {

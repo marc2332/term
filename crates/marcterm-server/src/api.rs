@@ -12,7 +12,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, Semaphore, watch};
 
 use crate::agents::AgentStore;
 use crate::api::projects::WorktreeCache;
@@ -22,7 +22,7 @@ use crate::control::{self, AttachmentRegistry};
 use crate::github::PullRequestCache;
 use crate::sessions::Session;
 use crate::workspace;
-use crate::workspaces::{self, WorkspaceSession};
+use crate::workspace::SharedLayout;
 
 mod agents;
 mod auth;
@@ -72,8 +72,9 @@ pub struct ServerStateInner {
     pub(crate) stopping: Arc<AtomicBool>,
     logins: Arc<Semaphore>,
     streams: Arc<Semaphore>,
-    pub(crate) workspace_sessions: Arc<Mutex<HashMap<String, WorkspaceSession>>>,
-    workspaces_initialized: Arc<Mutex<bool>>,
+    pub(crate) layout: Arc<Mutex<SharedLayout>>,
+    pub(crate) layout_changes: watch::Sender<SharedLayout>,
+    workspace_initialized: Arc<Mutex<bool>>,
     pub(crate) pull_requests: Arc<PullRequestCache>,
     pub(crate) worktrees: Arc<WorktreeCache>,
     pub(crate) attachments: Arc<AttachmentRegistry>,
@@ -100,8 +101,9 @@ impl ServerState {
                 session_creation_requests: Arc::new(Semaphore::new(MAX_SESSION_CREATION_REQUESTS)),
                 logins: Arc::new(Semaphore::new(2)),
                 streams: Arc::new(Semaphore::new(MAX_STREAMS)),
-                workspace_sessions: Arc::default(),
-                workspaces_initialized: Arc::default(),
+                layout: Arc::default(),
+                layout_changes: watch::channel(SharedLayout::default()).0,
+                workspace_initialized: Arc::default(),
                 pull_requests: Arc::default(),
                 worktrees: Arc::default(),
                 attachments: Arc::default(),
@@ -120,14 +122,14 @@ impl ServerState {
         self
     }
 
-    pub async fn restore_workspaces(&self) -> Result<(), String> {
-        let mut initialized = self.workspaces_initialized.lock().await;
+    pub async fn restore_workspace(&self) -> Result<(), String> {
+        let mut initialized = self.workspace_initialized.lock().await;
         if *initialized {
-            return Err("Server workspaces have already been restored".into());
+            return Err("Server layout has already been restored".into());
         }
 
-        self.load_workspace_sessions().await?;
-        self.recover_workspace_sessions().await?;
+        SharedLayout::load(self).await?;
+        self.recover_terminals().await?;
         *initialized = true;
         Ok(())
     }
@@ -277,7 +279,6 @@ pub fn router(state: ServerState) -> Router {
         .merge(directories::routes())
         .merge(projects::routes())
         .merge(workspace::routes())
-        .merge(workspaces::routes())
         .merge(control::routes())
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
     Router::new()

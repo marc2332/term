@@ -1,6 +1,5 @@
 mod device_form;
 mod profiles;
-mod sessions;
 
 pub use profiles::DeviceProfile;
 
@@ -10,7 +9,7 @@ use std::time::Duration;
 
 use freya::prelude::*;
 use futures::future::{Either, select};
-use marcterm_client::{Connection, WorkspaceSessionInfo};
+use marcterm_client::Connection;
 use marcterm_secrets::{ExposeSecret, SecretString, Secrets};
 
 use crate::workspace::WorkspaceContext;
@@ -20,7 +19,7 @@ pub use device_form::DeviceForm;
 struct ConnectedDevice {
     profile: DeviceProfile,
     connection: Connection,
-    sessions: Vec<WorkspaceSessionInfo>,
+    files: serde_json::Map<String, serde_json::Value>,
 }
 
 impl ConnectedDevice {
@@ -31,8 +30,8 @@ impl ConnectedDevice {
         if profile.id.is_empty() {
             profile.id = connection.server_id().to_owned();
         }
-        let loaded = connection.workspace_sessions().await.map_err(String::from);
-        let sessions = match loaded {
+        let loaded = connection.workspace_files().await;
+        let files = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
                 let _ = connection.logout().await;
@@ -42,7 +41,7 @@ impl ConnectedDevice {
         Ok(Self {
             profile,
             connection,
-            sessions,
+            files,
         })
     }
 }
@@ -51,7 +50,6 @@ pub struct ClientDevice {
     pub profile: DeviceProfile,
     pub connection: Option<Connection>,
     pub workspace: Option<Rc<WorkspaceContext>>,
-    pub sessions: Vec<WorkspaceSessionInfo>,
     pub status: String,
     generation: usize,
 }
@@ -101,7 +99,6 @@ impl ClientModel {
                         profile,
                         connection: None,
                         workspace: None,
-                        sessions: Vec::new(),
                         generation: 0,
                     })
                     .collect();
@@ -320,7 +317,7 @@ impl ClientContext {
         let ConnectedDevice {
             profile,
             connection,
-            sessions,
+            files,
         } = connected;
         let id = profile.id.clone();
         let previous = {
@@ -331,11 +328,15 @@ impl ClientContext {
                 .position(|device| device.profile.id == id)
                 .map(|index| model.devices.remove(index));
             let generation = previous.as_ref().map_or(0, |device| device.generation + 1);
+            let workspace = WorkspaceContext::new(
+                connection.clone(),
+                files,
+                model.only_active_worktrees_by_default,
+            );
             model.devices.push(ClientDevice {
                 profile,
                 connection: Some(connection),
-                workspace: None,
-                sessions,
+                workspace: Some(workspace),
                 status: "Connected".into(),
                 generation,
             });
@@ -391,7 +392,7 @@ impl ClientContext {
         };
         spawn_in_window(async move {
             let original = connection.clone();
-            let result = connection.workspace_sessions().await;
+            let result = connection.sessions().await;
             let reconnect = {
                 let mut model = self.0.write();
                 let Some(device) = model
@@ -401,8 +402,7 @@ impl ClientContext {
                     return;
                 };
                 match result {
-                    Ok(sessions) => {
-                        device.sessions = sessions;
+                    Ok(_) => {
                         device.status = "Connected".into();
                         None
                     }

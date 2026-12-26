@@ -68,7 +68,7 @@ impl Component for Devices {
                             .child(label().text("No saved devices yet.").subtitle())
                             .child(
                                 label()
-                                    .text("Add a Marcterm server to access its sessions.")
+                                    .text("Add a Marcterm server to access its terminals.")
                                     .color(secondary)
                                     .text_align(TextAlign::Center),
                             ),
@@ -134,7 +134,7 @@ impl Component for Devices {
                                 && router.current::<Route>() == Route::Devices
                             {
                                 router.push(match selection {
-                                    Ok(()) => Route::Sessions,
+                                    Ok(()) => Route::Session,
                                     Err(profile) => Route::EditDevice { id: profile.id },
                                 });
                             }

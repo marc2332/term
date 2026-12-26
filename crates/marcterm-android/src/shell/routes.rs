@@ -7,7 +7,6 @@ use crate::shell::{
     navigation_bar::NavDestination,
     pages::{
         devices::{Devices, NewDeviceEditor, SavedDeviceEditor},
-        sessions::Sessions,
         settings::{About, Metrics, Settings},
         workspace::{AddProject, BotTerminalPage, SessionTree, TerminalPage, WorkspaceView},
     },
@@ -19,8 +18,6 @@ pub(super) enum Route {
     #[layout(ClientView)]
         #[route("/", Devices)]
         Devices,
-        #[route("/sessions", Sessions)]
-        Sessions,
         #[route("/device/add", NewDeviceEditor)]
         AddDevice,
         #[route("/device/edit/:id", SavedDeviceEditor)]
@@ -47,7 +44,6 @@ impl Route {
     pub fn destination(&self) -> Option<NavDestination> {
         match self {
             Self::Devices => Some(NavDestination::Devices),
-            Self::Sessions => Some(NavDestination::Sessions),
             Self::AddDevice | Self::EditDevice { .. } => None,
             Self::Session | Self::AddProject => Some(NavDestination::Session),
             Self::Terminal | Self::BotPanel { .. } => None,

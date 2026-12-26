@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use marcterm_projects::Worktree;
 
 use crate::api::ApiError;
+use crate::api::ServerState;
 use crate::api::projects::WorktreeCache;
-use crate::workspaces::SessionState;
 
-impl SessionState {
+impl ServerState {
     pub(super) async fn worktree_listing(
         &self,
         main: PathBuf,

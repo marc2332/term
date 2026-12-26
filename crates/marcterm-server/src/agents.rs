@@ -13,11 +13,11 @@ use tokio::sync::Mutex;
 
 #[cfg(unix)]
 use crate::agent_checkout::{CheckoutChannel, CheckoutSocket};
+use crate::api::ServerState;
 use crate::api::{ApiError, MAX_TERMINALS};
 use crate::sessions::{CreateSession, Session};
 use crate::storage::AtomicFile;
 use crate::workspace::SharedLayout;
-use crate::workspaces::SessionState;
 
 #[derive(Default)]
 pub(crate) struct AgentStore {
@@ -153,7 +153,7 @@ impl AgentStore {
     }
 }
 
-impl SessionState {
+impl ServerState {
     pub(crate) async fn launch_agent(
         &self,
         request: LaunchAgentRequest,
@@ -364,11 +364,6 @@ impl SessionState {
             .lock()
             .await
             .insert(session.id.clone(), session.clone());
-        self.server
-            .sessions
-            .lock()
-            .await
-            .insert(session.id.clone(), session.clone());
         let key = agent.panel_id.to_string();
         match SharedLayout::publish_agent(self, target, agent, cwd.to_owned(), &session.id).await {
             Ok(document) => {
@@ -379,7 +374,6 @@ impl SessionState {
             }
             Err(error) => {
                 self.sessions.lock().await.remove(&session.id);
-                self.server.sessions.lock().await.remove(&session.id);
                 let _ = tokio::task::spawn_blocking(move || session.terminate()).await;
                 Err(error)
             }

@@ -117,26 +117,6 @@ impl Component for DevicePicker {
                         .into_element()
                 };
                 el.push(separator());
-                if connected {
-                    let on_press = move |_| {
-                        open.set_if_modified(false);
-                        context.leave_session();
-                    };
-
-                    el.push(
-                        MenuItem::new()
-                            .on_press(on_press)
-                            .ripple()
-                            .child(menu_row(
-                                SvgViewer::new(lucide::history()),
-                                "Manage sessions".into(),
-                                false,
-                                expanded,
-                            ))
-                            .into_element(),
-                    );
-                    el.push(separator());
-                }
                 let on_press = move |_| {
                     open.set_if_modified(false);
                     navigation.show_devices();

@@ -61,13 +61,7 @@ impl SidebarItem {
             SidebarItem::Worktree(row) => row.height,
             SidebarItem::Branch(_) => 28.,
             SidebarItem::WorktreeFilter(_) => 34.,
-            SidebarItem::Tab(tab) => {
-                if tab.collapsed {
-                    28.
-                } else {
-                    31.
-                }
-            }
+            SidebarItem::Tab(tab) => tab.height,
             SidebarItem::Divider(_) => 1.,
             SidebarItem::LooseDrop => 24.,
         };

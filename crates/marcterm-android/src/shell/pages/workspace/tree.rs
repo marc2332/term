@@ -44,12 +44,11 @@ impl Component for SessionTree {
         let on_session_menu = move |_| {
             let on_press = move |_| {
                 let router = RouterContext::get();
-                client.leave_session();
                 while router.current::<Route>().workspace() && router.can_go_back() {
                     router.go_back();
                 }
-                if router.current::<Route>() != Route::Sessions {
-                    router.replace(Route::Sessions);
+                if router.current::<Route>() != Route::Devices {
+                    router.replace(Route::Devices);
                 }
             };
 
@@ -57,7 +56,7 @@ impl Component for SessionTree {
                 Menu::new().child(
                     MenuItem::new()
                         .on_press(on_press)
-                        .child(action_content(lucide::log_out(), "Leave session")),
+                        .child(action_content(lucide::log_out(), "Back to devices")),
                 ),
             );
         };
@@ -69,6 +68,10 @@ impl Component for SessionTree {
 
         let rows = rows.read().clone();
         let length = rows.len();
+        let device_name = client
+            .read()
+            .current()
+            .map(|device| device.profile.name.clone());
 
         Page::new(
             VirtualScrollView::new_with_data(rows, |item, rows: &Vec<SessionRow>| {
@@ -80,36 +83,38 @@ impl Component for SessionTree {
             .length(length),
         )
         .header(
-            TopBar::new(NavDestination::Session.label()).action(
-                rect()
-                    .horizontal()
-                    .cross_align(Alignment::Center)
-                    .spacing(4.)
-                    .child(
-                        Button::new()
-                            .flat()
-                            .on_press(on_new_terminal)
-                            .ripple()
-                            .child(action_content(lucide::plus(), "New Terminal")),
-                    )
-                    .child(
-                        Button::new()
-                            .flat()
-                            .rounded_full()
-                            .width(Size::px(44.))
-                            .height(Size::px(44.))
-                            .padding(0.)
-                            .on_press(on_session_menu)
-                            .ripple()
-                            .child(
-                                SvgViewer::new(lucide::ellipsis())
-                                    .width(Size::px(20.))
-                                    .height(Size::px(20.))
-                                    .theme_stroke()
-                                    .a11y_alt("Session actions"),
-                            ),
-                    ),
-            ),
+            TopBar::new(NavDestination::Session.label())
+                .map(device_name, TopBar::subtitle)
+                .action(
+                    rect()
+                        .horizontal()
+                        .cross_align(Alignment::Center)
+                        .spacing(4.)
+                        .child(
+                            Button::new()
+                                .flat()
+                                .on_press(on_new_terminal)
+                                .ripple()
+                                .child(action_content(lucide::plus(), "New Terminal")),
+                        )
+                        .child(
+                            Button::new()
+                                .flat()
+                                .rounded_full()
+                                .width(Size::px(44.))
+                                .height(Size::px(44.))
+                                .padding(0.)
+                                .on_press(on_session_menu)
+                                .ripple()
+                                .child(
+                                    SvgViewer::new(lucide::ellipsis())
+                                        .width(Size::px(20.))
+                                        .height(Size::px(20.))
+                                        .theme_stroke()
+                                        .a11y_alt("Session actions"),
+                                ),
+                        ),
+                ),
         )
     }
 }

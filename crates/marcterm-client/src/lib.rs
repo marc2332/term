@@ -36,8 +36,6 @@ pub struct SessionInfo {
     pub next_sequence: u64,
 }
 
-pub use marcterm_protocol::WorkspaceSessionInfo;
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct WorkspaceLayout {
     pub revision: u64,
@@ -133,7 +131,6 @@ pub(crate) struct ConnectionInner {
     token: String,
     http: Client,
     control: tokio::sync::OnceCell<ControlHandle>,
-    workspace_session: Option<String>,
 }
 
 #[derive(Clone)]
@@ -248,7 +245,6 @@ impl Connection {
             token,
             http,
             control: tokio::sync::OnceCell::new(),
-            workspace_session: None,
         }));
         let authenticated: ServerInfo = connection.get("/api/info").await?;
         if authenticated.server_id != connection.server_id() {
@@ -263,15 +259,10 @@ impl Connection {
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
-        let request = self
-            .0
+        self.0
             .http
             .request(method, format!("{}{path}", self.0.endpoint))
-            .bearer_auth(&self.0.token);
-        match &self.0.workspace_session {
-            Some(id) => request.header("x-marcterm-session", id),
-            None => request,
-        }
+            .bearer_auth(&self.0.token)
     }
 
     async fn get_classified<T: DeserializeOwned>(&self, path: &str) -> Result<T, RequestError> {
@@ -365,11 +356,7 @@ impl Connection {
         self.0
             .control
             .get_or_init(|| async {
-                ControlHandle::start(
-                    self.0.endpoint.clone(),
-                    self.0.token.clone(),
-                    self.0.workspace_session.clone(),
-                )
+                ControlHandle::start(self.0.endpoint.clone(), self.0.token.clone())
             })
             .await
             .clone()
@@ -379,56 +366,6 @@ impl Connection {
         if let Some(control) = self.0.control.get() {
             control.watch_worktrees(projects);
         }
-    }
-
-    pub async fn workspace_sessions(&self) -> Result<Vec<WorkspaceSessionInfo>, RequestError> {
-        self.get_classified("/api/workspaces").await
-    }
-
-    pub async fn create_workspace_session(
-        &self,
-        name: &str,
-    ) -> Result<WorkspaceSessionInfo, String> {
-        self.post("/api/workspaces", json!({"name": name})).await
-    }
-
-    pub async fn rename_workspace_session(
-        &self,
-        id: &str,
-        name: &str,
-    ) -> Result<WorkspaceSessionInfo, String> {
-        self.for_workspace_session(id)?
-            .send_json(Method::PATCH, "/api/workspaces/name", json!({"name": name}))
-            .await
-    }
-
-    pub async fn remove_workspace_session(&self, id: &str) -> Result<(), String> {
-        let response = self
-            .for_workspace_session(id)?
-            .request(Method::DELETE, "/api/workspaces")
-            .send()
-            .await
-            .map_err(|error| error.to_string())?;
-        Self::response_json(response).await
-    }
-
-    pub fn for_workspace_session(&self, id: &str) -> Result<Self, String> {
-        if id.is_empty()
-            || id.len() > 64
-            || !id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        {
-            return Err("Invalid session ID".into());
-        }
-        Ok(Self(Arc::new(ConnectionInner {
-            endpoint: self.0.endpoint.clone(),
-            server_id: self.0.server_id.clone(),
-            token: self.0.token.clone(),
-            http: self.0.http.clone(),
-            control: tokio::sync::OnceCell::new(),
-            workspace_session: Some(id.to_owned()),
-        })))
     }
 
     pub async fn workspace_layout(&self) -> Result<WorkspaceLayout, String> {

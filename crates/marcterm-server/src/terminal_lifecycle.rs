@@ -4,12 +4,65 @@ use axum::http::StatusCode;
 
 #[cfg(unix)]
 use crate::agent_checkout::CheckoutSocket;
+use crate::api::ServerState;
 use crate::api::{ApiError, MAX_TERMINALS};
 use crate::sessions::{CreateSession, Session};
 use crate::workspace::SharedLayout;
-use crate::workspaces::SessionState;
 
-impl SessionState {
+impl ServerState {
+    pub(crate) fn workspace_directory(&self) -> std::path::PathBuf {
+        self.auth.data_directory().join("host-workspace")
+    }
+
+    pub(crate) async fn find_session(&self, id: &str) -> Result<Arc<Session>, ApiError> {
+        self.sessions
+            .lock()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Terminal not found".into()))
+    }
+
+    pub(crate) async fn recover_terminals(&self) -> Result<(), String> {
+        let terminals = self
+            .layout
+            .lock()
+            .await
+            .terminals()
+            .map_err(|error| error.1)?;
+        for (terminal, mut cwd) in terminals {
+            if let Some(directory) = cwd.as_deref() {
+                let available = match tokio::fs::metadata(directory).await {
+                    Ok(metadata) => metadata.is_dir(),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                        ) =>
+                    {
+                        false
+                    }
+                    Err(error) => return Err(format!("{}: {error}", directory.display())),
+                };
+                if !available {
+                    cwd = None;
+                }
+            }
+            self.restore_terminal(
+                CreateSession {
+                    shell: None,
+                    cwd,
+                    rows: 24,
+                    columns: 80,
+                },
+                terminal,
+            )
+            .await
+            .map_err(|error| error.1)?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn restore_terminal(
         &self,
         request: CreateSession,
@@ -157,11 +210,6 @@ impl SessionState {
             .lock()
             .await
             .insert(session.id.clone(), session.clone());
-        self.server
-            .sessions
-            .lock()
-            .await
-            .insert(session.id.clone(), session.clone());
         let key = match SharedLayout::register_terminal(
             self,
             &session.id,
@@ -173,7 +221,6 @@ impl SessionState {
             Ok(key) => key,
             Err(error) => {
                 self.sessions.lock().await.remove(&session.id);
-                self.server.sessions.lock().await.remove(&session.id);
                 let cleanup = session.clone();
                 let _ = tokio::task::spawn_blocking(move || cleanup.terminate()).await;
                 return Err(error);
@@ -182,7 +229,6 @@ impl SessionState {
         if let Some(previous) = previous {
             #[cfg(unix)]
             self.agents.checkouts.lock().await.remove(&previous);
-            self.server.sessions.lock().await.remove(&previous);
             if let Some(old) = self.sessions.lock().await.remove(&previous) {
                 let _ = tokio::task::spawn_blocking(move || old.terminate()).await;
             }
@@ -219,7 +265,6 @@ impl SessionState {
                 .map_err(ApiError::internal)?
                 .map_err(ApiError::internal)?;
             self.sessions.lock().await.remove(id);
-            self.server.sessions.lock().await.remove(id);
         }
         Ok(())
     }

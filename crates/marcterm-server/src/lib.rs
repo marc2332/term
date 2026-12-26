@@ -14,5 +14,3 @@ pub mod storage;
 mod terminal_lifecycle;
 pub mod terminal_stream;
 mod workspace;
-mod workspaces;
-pub use workspaces::WorkspaceSessionInfo;

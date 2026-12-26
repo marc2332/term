@@ -155,7 +155,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         .set_nonblocking(true)
         .map_err(|error| error.to_string())?;
     let address = listener.local_addr().map_err(|error| error.to_string())?;
-    state.restore_workspaces().await?;
+    state.restore_workspace().await?;
     let handle = axum_server::Handle::new();
     let shutdown_handle = handle.clone();
     let shutdown_state = state.clone();

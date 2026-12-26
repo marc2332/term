@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 
 use axum::{
     Router,
-    extract::ws::{Message, WebSocketUpgrade},
+    extract::{
+        State,
+        ws::{Message, WebSocketUpgrade},
+    },
     http::{HeaderMap, StatusCode},
     response::Response,
     routing::get,
@@ -24,7 +27,6 @@ use crate::api::projects::WorktreeSubscription;
 use crate::api::{ApiError, ServerState, bearer};
 use crate::control::attachment::TerminalWork;
 use crate::workspace::SharedLayout;
-use crate::workspaces::SessionState;
 pub(crate) use attachment::{Attachment, AttachmentRegistry, OutputBinding};
 
 pub(crate) fn routes() -> Router<ServerState> {
@@ -32,7 +34,7 @@ pub(crate) fn routes() -> Router<ServerState> {
 }
 
 async fn upgrade(
-    state: SessionState,
+    State(state): State<ServerState>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
@@ -66,7 +68,7 @@ async fn upgrade(
 }
 
 struct ControlConnection {
-    state: SessionState,
+    state: ServerState,
     token: Arc<str>,
     attachments: HashMap<String, Arc<Attachment>>,
     workers: JoinSet<()>,
@@ -274,11 +276,8 @@ impl ControlConnection {
                 }
                 let id = attachment.id.clone();
                 self.attachments.insert(id.clone(), attachment.clone());
-                self.workers.spawn(attachment.run(
-                    self.state.server.clone(),
-                    commands,
-                    events.clone(),
-                ));
+                self.workers
+                    .spawn(attachment.run(self.state.clone(), commands, events.clone()));
                 return events
                     .try_send(ControlEvent::TerminalAttached {
                         request_id,

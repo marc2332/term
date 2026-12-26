@@ -58,8 +58,8 @@ impl Component for DeviceEditor {
         let on_connected = EventHandler::new_current(|()| {
             let router = RouterContext::get();
             router.go_back();
-            if router.current::<Route>() != Route::Sessions {
-                router.push(Route::Sessions);
+            if router.current::<Route>() != Route::Session {
+                router.push(Route::Session);
             }
         });
 

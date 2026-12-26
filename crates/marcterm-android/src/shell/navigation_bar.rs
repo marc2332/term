@@ -8,7 +8,6 @@ use crate::shell::routes::Route;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum NavDestination {
     Devices,
-    Sessions,
     Session,
     Settings,
 }
@@ -17,7 +16,6 @@ impl NavDestination {
     pub(super) fn route(self) -> Route {
         match self {
             Self::Devices => Route::Devices,
-            Self::Sessions => Route::Sessions,
             Self::Session => Route::Session,
             Self::Settings => Route::Settings,
         }
@@ -26,7 +24,6 @@ impl NavDestination {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Devices => "Devices",
-            Self::Sessions => "Sessions",
             Self::Session => "Session",
             Self::Settings => "Settings",
         }
@@ -35,7 +32,6 @@ impl NavDestination {
     fn icon(self) -> Bytes {
         match self {
             Self::Devices => lucide::laptop(),
-            Self::Sessions => lucide::history(),
             Self::Session => lucide::list_tree(),
             Self::Settings => lucide::settings(),
         }

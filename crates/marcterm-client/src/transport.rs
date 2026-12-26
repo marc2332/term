@@ -75,14 +75,6 @@ impl TerminalStream {
                                 ))
                             })?,
                     );
-                    if let Some(id) = &connection.workspace_session {
-                        request.headers_mut().insert(
-                            "x-marcterm-session",
-                            id.parse().map_err(|_| {
-                                WebSocketError::Io(std::io::Error::other("Invalid session ID"))
-                            })?,
-                        );
-                    }
                     Ok(request)
                 });
                 let socket = match request {

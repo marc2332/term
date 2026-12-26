@@ -1,6 +1,7 @@
+use axum::extract::State;
+
 use crate::api::{ApiError, ServerState, bearer};
 use crate::sessions::{CreateSession, SessionInfo};
-use crate::workspaces::SessionState;
 use serde::Deserialize;
 
 use axum::{
@@ -22,7 +23,9 @@ pub(super) fn routes() -> axum::Router<ServerState> {
         )
 }
 
-pub(super) async fn list_sessions(state: SessionState) -> Result<Json<Vec<SessionInfo>>, ApiError> {
+pub(super) async fn list_sessions(
+    State(state): State<ServerState>,
+) -> Result<Json<Vec<SessionInfo>>, ApiError> {
     let sessions: Vec<_> = state.sessions.lock().await.values().cloned().collect();
     let info = tokio::task::spawn_blocking(move || {
         sessions
@@ -37,7 +40,7 @@ pub(super) async fn list_sessions(state: SessionState) -> Result<Json<Vec<Sessio
 }
 
 pub(super) async fn create_session(
-    state: SessionState,
+    State(state): State<ServerState>,
     headers: HeaderMap,
     Json(request): Json<CreateTerminal>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -64,7 +67,7 @@ pub(super) struct CreateTerminal {
 }
 
 pub(super) async fn get_session(
-    state: SessionState,
+    State(state): State<ServerState>,
     Path(id): Path<String>,
 ) -> Result<Json<SessionInfo>, ApiError> {
     let session = state.find_session(&id).await?;
@@ -76,7 +79,7 @@ pub(super) async fn get_session(
 }
 
 pub(super) async fn terminate_session(
-    state: SessionState,
+    State(state): State<ServerState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     state.find_session(&id).await?;

@@ -57,11 +57,7 @@ fn routes_keep_the_measured_terminal_attached() {
         let connection = Connection::connect(&endpoint, &key, Some(id))
             .await
             .unwrap();
-        let session = connection
-            .create_workspace_session("Android workspace")
-            .await
-            .unwrap();
-        let scoped = connection.for_workspace_session(&session.id).unwrap();
+        let scoped = connection;
         let path = directory.path().join("devices.json");
         DeviceProfile::save(
             &path,
@@ -173,11 +169,6 @@ fn routes_keep_the_measured_terminal_attached() {
 
     secrets.save(id, &key).unwrap();
     click(&mut runner, "Testing device");
-    right_click(&mut runner, "Android workspace");
-    wait(&mut runner, |runner| label(runner, "Rename").is_some());
-    assert!(terminal(&runner).is_none());
-    runner.press_key(Key::Named(NamedKey::Escape));
-    click(&mut runner, "Android workspace");
     click(&mut runner, "Add Project");
     click(&mut runner, "Back");
     wait(&mut runner, |runner| {
@@ -321,12 +312,7 @@ fn routes_keep_the_measured_terminal_attached() {
         "sleeping worktrees are hidden by default"
     );
 
-    let project = label(&runner, "Filter project").unwrap();
-    runner.press_touch_at(project);
-    wait(&mut runner, |runner| {
-        label(runner, "Show all worktrees").is_some()
-    });
-    runner.release_touch_at(project);
+    right_click(&mut runner, "Filter project");
     click(&mut runner, "Show all worktrees");
     wait(&mut runner, |runner| terminal_rows(runner) == 2);
     let heights = runner.find_many(|node, element| {
@@ -345,14 +331,15 @@ fn routes_keep_the_measured_terminal_attached() {
     click(&mut runner, "Show only active worktrees");
     wait(&mut runner, |runner| terminal_rows(runner) == 1);
 
-    assert!(label(&runner, "Leave session").is_none());
+    assert!(label(&runner, "Back to devices").is_none());
     click(&mut runner, "Session actions");
-    click(&mut runner, "Leave session");
+    click(&mut runner, "Back to devices");
     wait(&mut runner, |runner| {
-        label(runner, "Android workspace").is_some() && !sessions()[0].controller_attached
+        label(runner, "Your devices").is_some()
     });
     assert_eq!(sessions()[0].id, first.id);
-    click(&mut runner, "New session");
+    click(&mut runner, "Testing device");
+    click(&mut runner, "New Terminal");
     wait(&mut runner, |runner| {
         terminal(runner).is_some() && label(runner, "Connecting to server…").is_none()
     });
@@ -367,10 +354,8 @@ fn routes_keep_the_measured_terminal_attached() {
     wait(&mut runner, |runner| {
         terminal(runner).is_some_and(|(_, id)| id == original_panel)
     });
-    let second_panel = label(&runner, "Panel 2").unwrap();
-    runner.press_touch_at(second_panel);
+    right_click(&mut runner, "Panel 2");
     wait(&mut runner, |runner| label(runner, "Close panel").is_some());
-    runner.release_touch_at(second_panel);
     assert_eq!(terminal(&runner).unwrap().1, original_panel);
     click(&mut runner, "Close panel");
     wait(&mut runner, |runner| label(runner, "Panel 2").is_none());
@@ -412,11 +397,7 @@ fn workspace_shows_both_worktree_agents() {
         let connection = Connection::connect(&endpoint, &key, Some(id))
             .await
             .unwrap();
-        let workspace = connection
-            .create_workspace_session("Bot workspace")
-            .await
-            .unwrap();
-        let scoped = connection.for_workspace_session(&workspace.id).unwrap();
+        let scoped = connection;
         let shell = scoped
             .create_session(Some(repository.to_string_lossy().into_owned()))
             .await
@@ -540,7 +521,6 @@ fn workspace_shows_both_worktree_agents() {
         label(runner, "Bot test device").is_some()
     });
     click(&mut runner, "Bot test device");
-    click(&mut runner, "Bot workspace");
     wait(&mut runner, |runner| {
         label(runner, "Builder").is_some() && label(runner, "Reviewer").is_some()
     });
