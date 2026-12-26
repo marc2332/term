@@ -155,14 +155,19 @@ impl WorkspaceRow {
         let metadata = rect()
             .horizontal()
             .cross_align(Alignment::Center)
-            .spacing(4.)
+            .spacing(2.)
             .maybe(show_pr, |row| {
                 row.maybe_child(pull_request.map(Self::pull_request_badge))
             })
             .maybe(show_age, |row| {
-                row.maybe_child(
-                    age.map(|age| label().text(age).font_size(11. * scale).color(muted)),
-                )
+                row.maybe_child(age.map(|age| {
+                    label()
+                        .text(age)
+                        .font_size(11. * scale)
+                        .width(Size::px(22. * scale))
+                        .text_align(TextAlign::End)
+                        .color(muted)
+                }))
             });
         rect().maybe(!details.is_empty(), |row| {
             row.a11y_alt(details).child(metadata)
@@ -244,7 +249,7 @@ impl ComponentOwned for WorkspaceRow {
                             .horizontal()
                             .content(Content::flex())
                             .cross_align(Alignment::Center)
-                            .spacing(4.)
+                            .spacing(if desktop_worktree { 2. } else { 4. })
                             .child(title)
                             .maybe_child(desktop_metadata)
                             .map(
