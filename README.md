@@ -11,9 +11,9 @@
 - **Local and remote terminals:** Run locally on desktop or connect to your server from desktop or Android.
 - **Terminal handoff:** View a running terminal on another device and explicitly take control without restarting it.
 - **Shared layout:** Each host has one shared layout for its bots, projects, tabs, and panes.
-- **Bots:** Launch coding agents from reusable profiles, either in standalone terminals or alongside a shell in a Git worktree. Manage profiles on desktop and open running bots on desktop or Android.
+- **Bots:** Launch coding agents from reusable profiles, in standalone terminals on desktop. Open running bots on desktop or Android.
 - **Pi integration:** Pi can report its task title, activity, and intentional checkout switches. A valid checkout report moves the live panel in the sidebar without changing Pi's working directory.
-- **Split panes:** Split, resize, and swap panes on desktop.
+- **Split panes:** Split directly into a new terminal, and resize or swap panes on desktop.
 - **Tab groups:** Name and group desktop tabs.
 - **Keyboard shortcuts:** Switch tabs, focus panes, or toggle the sidebar.
 - **Git worktrees:** Find branches, open terminals in worktrees, and manage them with [marcgit](https://github.com/marc2332/git).

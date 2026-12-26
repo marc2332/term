@@ -17,7 +17,7 @@ description: Configure and troubleshoot Marcterm clients and servers, bot profil
 - For a profile update, read the current definition and revise only requested fields. Keep its ID. On a revision conflict, reread and reconcile rather than overwriting the newer edit. To back up profiles, copy the catalog privately. Do not replace a running server's catalog by hand.
 - Choose an absolute executable path if the launcher is not on the server process's `PATH`. Shell aliases are not executable names. Use host paths for scripts and skills. Test executable resolution without launching a model or starting an extra terminal unless requested.
 - For Pi, `--skill /absolute/path/to/SKILL.md` makes a skill available. Append `/skill:name` as a positional prompt only if the bot should invoke it immediately on launch. Use Pi's extension settings for Marcterm tools, not for the bot catalog.
-- Changing a profile does not restart its panels. Reopen the **Bots** section or the split chooser if its catalog view is stale. For an agent in a regular terminal, a title or role report changes display metadata, not its profile, permissions, or process.
+- Changing a profile does not restart its panels. Collapse and reopen the **Bots** section if its catalog view is stale. For an agent in a regular terminal, a title or role report changes display metadata, not its profile, permissions, or process.
 
 ## Diagnose resume and reporting
 

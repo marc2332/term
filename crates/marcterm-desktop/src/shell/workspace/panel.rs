@@ -3,12 +3,11 @@ use freya::radio::*;
 use freya::{prelude::*, terminal::*};
 
 use crate::shell::chrome::menu::{menu_item, menu_separator};
-use crate::shell::workspace::panel_chooser::SplitChooser;
 use crate::shell::workspace::shortcuts::{self, Shortcut};
 use crate::shell::workspace::tab_bar::drag_preview;
 use crate::shell::workspace::tab_content::ExpandedPanel;
 use crate::shell::workspace::{CtrlHeld, WorkspaceViewport};
-use marcterm_ui::state::{AppAction, AppChannel, Axis, PanelNode, TabId};
+use marcterm_ui::state::{AppAction, AppChannel, AppState, Axis, PanelNode, TabId};
 use marcterm_ui::workspace::RemotePhase;
 use marcterm_ui::{TerminalStatus, TerminalSurface};
 
@@ -54,16 +53,8 @@ impl ComponentOwned for Panel {
         let ctrl_held = use_hook(CtrlHeld::get);
         let settings_open = use_hook(WorkspaceViewport::get).settings_open;
         let theme = use_theme();
-        let chooser = use_hook(SplitChooser::get);
         TerminalSurface::use_track_focus(handle.clone(), panel_id);
-        TerminalSurface::use_restore_focus(radio, tab_id, panel_id, move || {
-            !*settings_open.read()
-                && !chooser
-                    .0
-                    .read()
-                    .as_ref()
-                    .is_some_and(|request| request.tab == tab_id)
-        });
+        TerminalSurface::use_restore_focus(radio, tab_id, panel_id, move || !*settings_open.read());
 
         let is_expanded =
             expansion.is_some_and(|panel| *panel.0.read() == Some((tab_id, panel_id)));
@@ -123,10 +114,14 @@ impl ComponentOwned for Panel {
                     })
                 };
 
-                let on_split_horizontally =
-                    move || chooser.split(radio, station, tab_id, panel_id, Axis::Horizontal);
-                let on_split_vertically =
-                    move || chooser.split(radio, station, tab_id, panel_id, Axis::Vertical);
+                let split = move |axis| {
+                    if let Some(ExpandedPanel(mut expanded_panel)) = expansion {
+                        expanded_panel.set_if_modified(None);
+                    }
+                    AppState::split_terminal(station, tab_id, panel_id, axis);
+                };
+                let on_split_horizontally = move || split(Axis::Horizontal);
+                let on_split_vertically = move || split(Axis::Vertical);
 
                 let menu = Menu::new()
                     .map(expansion, |el, ExpandedPanel(mut expanded_panel)| {

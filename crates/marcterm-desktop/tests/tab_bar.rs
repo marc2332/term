@@ -14,8 +14,8 @@ use marcterm_client::Connection;
 use marcterm_desktop::shell::DesktopShell;
 use marcterm_projects::{DiffStats, ProjectInfo, PullRequestInfo, PullRequestStatus, Worktree};
 use marcterm_protocol::{
-    AgentIcon, AgentIconColor, AgentPanel, AgentProfileDraft, AgentRole, TabId, WorkspaceCommand,
-    WorkspacePanel, WorkspaceTab,
+    AgentIcon, AgentIconColor, AgentPanel, AgentProfileDraft, AgentRole, AgentTarget,
+    LaunchAgentRequest, TabId, WorkspaceCommand, WorkspacePanel, WorkspaceTab,
 };
 use marcterm_secrets::Secrets;
 use marcterm_server::api::{ServerState, router};
@@ -877,15 +877,13 @@ fn detected_agent_matches_host_profile_and_can_split() {
 
 #[test]
 #[cfg(unix)]
-fn worktree_agent_split_chooser_waits_for_confirmation() {
+fn worktree_splits_open_shells_directly() {
     let fixture = ArchiveFixture::new();
     let _runtime_guard = fixture.runtime.enter();
     let mut sidebar = fixture.launch();
-    sidebar.0.poll_n(Duration::from_millis(16), 20);
-    let worktree = sidebar.worktree_point("three");
-    sidebar.0.click_at(worktree);
+    sidebar.0.click_at(sidebar.worktree_point("three"));
     let checkout = fixture.directory.path().join("project/three");
-    sidebar.wait_for(|_| {
+    let count_shells = || {
         fixture.runtime.block_on(async {
             fixture
                 .state
@@ -893,108 +891,61 @@ fn worktree_agent_split_chooser_waits_for_confirmation() {
                 .lock()
                 .await
                 .values()
-                .any(|session| session.info().is_ok_and(|info| info.cwd == checkout))
+                .filter(|session| {
+                    session
+                        .info()
+                        .is_ok_and(|info| info.cwd == checkout && info.controller_attached)
+                })
+                .count()
         })
-    });
-    let terminal_count = fixture
-        .runtime
-        .block_on(async { fixture.state.sessions.lock().await.len() });
-    let key = |sidebar: &mut Sidebar, key, modifiers| {
-        sidebar.0.send_event(PlatformEvent::Keyboard {
-            name: KeyboardEventName::KeyDown,
-            key,
-            code: Code::Equal,
-            modifiers,
-        });
-        sidebar.0.sync_and_update();
     };
-    key(&mut sidebar, Key::Character("=".into()), Modifiers::ALT);
-    sidebar.wait_for(|sidebar| sidebar.action_exists("Split Right chooser"));
-    sidebar.0.poll_n(Duration::from_millis(16), 5);
-    assert!(sidebar.label_exists("Terminal"));
-    assert!(sidebar.label_exists("Choose a bot…"));
-    key(
-        &mut sidebar,
-        Key::Named(NamedKey::ArrowDown),
-        Modifiers::empty(),
-    );
-    key(
-        &mut sidebar,
-        Key::Named(NamedKey::Enter),
-        Modifiers::empty(),
-    );
-    sidebar.wait_for(|sidebar| sidebar.label_exists("No bots configured on this host"));
-    key(
-        &mut sidebar,
-        Key::Named(NamedKey::Escape),
-        Modifiers::empty(),
-    );
-    sidebar.wait_for(|sidebar| sidebar.label_exists("Choose a bot…"));
-    key(
-        &mut sidebar,
-        Key::Named(NamedKey::Escape),
-        Modifiers::empty(),
-    );
-    sidebar.wait_for(|sidebar| !sidebar.action_exists("Split Right chooser"));
-    assert_eq!(
-        fixture
-            .runtime
-            .block_on(async { fixture.state.sessions.lock().await.len() }),
-        terminal_count
-    );
-
+    sidebar.wait_for(|_| count_shells() == 1);
     sidebar.0.send_event(PlatformEvent::Keyboard {
         name: KeyboardEventName::KeyDown,
-        key: Key::Character("p".into()),
-        code: Code::KeyP,
+        key: Key::Character("=".into()),
+        code: Code::Equal,
         modifiers: Modifiers::ALT,
     });
-    sidebar.wait_for(|sidebar| sidebar.action_exists("Split Down chooser"));
-    assert_eq!(
-        fixture
-            .runtime
-            .block_on(async { fixture.state.sessions.lock().await.len() }),
-        terminal_count
-    );
-    sidebar.0.poll_n(Duration::from_millis(16), 5);
-    sidebar.0.press_key(Key::Named(NamedKey::Enter));
-    sidebar.wait_for(|sidebar| {
-        !sidebar.action_exists("Split Down chooser")
-            && fixture.runtime.block_on(async {
-                fixture
-                    .state
-                    .sessions
-                    .lock()
-                    .await
-                    .values()
-                    .filter(|session| session.info().is_ok_and(|info| info.cwd == checkout))
-                    .count()
-                    == 2
-            })
-    });
-
-    key(&mut sidebar, Key::Character("=".into()), Modifiers::ALT);
-    sidebar.wait_for(|sidebar| sidebar.action_exists("Split Right chooser"));
-    sidebar.click_label("Choose a bot…");
-    sidebar.wait_for(|sidebar| sidebar.label_exists("No bots configured on this host"));
-    sidebar.click_label("Add a bot…");
-    sidebar.wait_for(|sidebar| sidebar.label_exists("Add bot · Archive server"));
-    sidebar.fill_input("Bot name", "Checkout reviewer");
-    sidebar.fill_input("Executable and arguments", "/bin/sh");
-    sidebar.click_label("Save");
-    sidebar.wait_for(|sidebar| {
-        !sidebar.label_exists("Add bot · Archive server")
-            && !sidebar.label_exists("No bots configured on this host")
-            && sidebar
-                .0
-                .find_many(|node, element| {
-                    (Label::try_downcast(element)
-                        .is_some_and(|label| label.text == "Checkout reviewer")
-                        && node.is_visible())
-                    .then_some(())
-                })
-                .len()
-                == 2
+    sidebar.wait_for(|_| count_shells() == 2);
+    let source = sidebar
+        .0
+        .find_many(|node, element| {
+            ((element as &dyn Any).is::<Terminal>() && node.is_visible())
+                .then(|| node.layout().area.center().to_f64())
+        })
+        .into_iter()
+        .min_by(|first, second| first.x.total_cmp(&second.x))
+        .unwrap();
+    sidebar.open_menu(source);
+    sidebar.click_label("Split Down");
+    sidebar.wait_for(|_| count_shells() == 3);
+    assert!(!sidebar.label_exists("Choose a bot…"));
+    let connection = fixture
+        .runtime
+        .block_on(Connection::connect(
+            &fixture.endpoint,
+            &fixture.api_key,
+            None,
+        ))
+        .unwrap();
+    sidebar.wait_for(|_| {
+        fixture.runtime.block_on(async {
+            let document = connection
+                .workspace_layout()
+                .await
+                .unwrap()
+                .snapshot
+                .unwrap();
+            let tabs = document["projects"][0]["tabs"].as_array().unwrap();
+            let tab = tabs
+                .iter()
+                .find(|tab| tab["worktree"] == serde_json::json!(checkout))
+                .unwrap();
+            let layout = &tab["layout"]["Horizontal"];
+            layout[0]["Vertical"][0]["Leaf"]["session_id"].is_string()
+                && layout[0]["Vertical"][1]["Leaf"]["session_id"].is_string()
+                && layout[1]["Leaf"]["session_id"].is_string()
+        })
     });
 }
 
@@ -1044,39 +995,32 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
         checkout_sessions().len() == 1 && !sidebar.label_exists("Connecting to server…")
     });
     let existing = checkout_sessions().pop().unwrap();
-    let split_with = |sidebar: &mut Sidebar, name: &str, count, down: bool| {
-        let (key, code, chooser_label) = if down {
-            ("p", Code::KeyP, "Split Down chooser")
-        } else {
-            ("=", Code::Equal, "Split Right chooser")
-        };
-        sidebar.0.send_event(PlatformEvent::Keyboard {
-            name: KeyboardEventName::KeyDown,
-            key: Key::Character(key.into()),
-            code,
-            modifiers: Modifiers::ALT,
+    let launch_split = |name, target_session_id, vertical| {
+        fixture.runtime.block_on(async {
+            let connection = Connection::connect(&fixture.endpoint, &fixture.api_key, None)
+                .await
+                .unwrap();
+            let catalog = connection.agent_catalog().await.unwrap();
+            let profile_id = catalog
+                .profiles
+                .iter()
+                .find(|profile| profile.name == name)
+                .unwrap()
+                .id;
+            connection
+                .launch_agent(&LaunchAgentRequest {
+                    target: AgentTarget::WorktreeSplit {
+                        project: fixture.directory.path().join("project"),
+                        worktree: checkout.clone(),
+                        target_session_id,
+                        vertical,
+                    },
+                    panel_id: TabId::new(),
+                    profile_id,
+                })
+                .await
+                .unwrap();
         });
-        sidebar.wait_for(|sidebar| sidebar.action_exists(chooser_label));
-        sidebar.0.poll_n(Duration::from_millis(16), 5);
-        sidebar.click_label("Choose a bot…");
-        let chooser = sidebar.action_area(chooser_label);
-        let option = sidebar
-            .0
-            .find(|node, element| {
-                Label::try_downcast(element)
-                    .filter(|label| {
-                        label.text == name && node.layout().area.center().x > chooser.min_x()
-                    })
-                    .map(|_| node.layout().area.center().to_f64())
-            })
-            .expect("Requested bot in split chooser");
-        sidebar.0.click_at(option);
-        sidebar.wait_for(|sidebar| {
-            !sidebar.action_exists(chooser_label)
-                && !sidebar.label_exists("Connecting to server…")
-                && checkout_sessions().len() == count
-        });
-        sidebar.0.poll_n(Duration::from_millis(16), 5);
     };
     let focus = |sidebar: &Sidebar| {
         sidebar.0.run_in(|| {
@@ -1086,16 +1030,27 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
                 .peek()
         })
     };
-    split_with(&mut sidebar, "Builder", 2, false);
-    let builder = focus(&sidebar);
-    sidebar.0.write_text("printf '\\033]9;4;1;47\\007'");
-    sidebar.0.press_key(Key::Named(NamedKey::Enter));
-    sidebar.wait_for(|sidebar| sidebar.action_exists("Terminal progress: 47%"));
-    split_with(&mut sidebar, "Reviewer", 3, true);
-    let reviewer = focus(&sidebar);
-    assert_ne!(builder, reviewer);
-    assert!(!sidebar.label_exists("Terminal"));
-    assert!(!sidebar.label_exists("Close"));
+    launch_split("Builder", existing.clone(), false);
+    sidebar.wait_for(|_| checkout_sessions().len() == 2);
+    let builder_terminal = checkout_sessions()
+        .into_iter()
+        .find(|id| id != &existing)
+        .unwrap();
+    launch_split("Reviewer", builder_terminal.clone(), true);
+    sidebar.wait_for(|sidebar| {
+        checkout_sessions().len() == 3
+            && ["Builder", "Reviewer"].iter().all(|name| {
+                sidebar
+                    .0
+                    .find_many(|_, element| {
+                        Label::try_downcast(element)
+                            .filter(|label| &label.text == name)
+                            .map(|_| ())
+                    })
+                    .len()
+                    == 2
+            })
+    });
 
     let bot_row = |sidebar: &Sidebar, name: &str| {
         let worktree = sidebar.worktree_point("three");
@@ -1110,6 +1065,18 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
             })
             .expect("Worktree bot panel")
     };
+    sidebar.0.click_at(bot_row(&sidebar, "Builder"));
+    sidebar.0.sync_and_update();
+    let builder = focus(&sidebar);
+    fixture.runtime.block_on(async {
+        fixture.state.sessions.lock().await[&builder_terminal]
+            .write(b"printf '\\033]9;4;1;47\\007'\n")
+            .unwrap();
+    });
+    sidebar.0.click_at(bot_row(&sidebar, "Reviewer"));
+    sidebar.0.sync_and_update();
+    let reviewer = focus(&sidebar);
+    assert_ne!(builder, reviewer);
     sidebar.wait_for(|sidebar| sidebar.action_exists("Terminal progress: 47%"));
     let progress = sidebar
         .action_area("Terminal progress: 47%")
@@ -1125,6 +1092,7 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
         panes.sort_by(|first, second| first.min_x().total_cmp(&second.min_x()));
         panes
     };
+    sidebar.0.poll_n(Duration::from_millis(16), 20);
     let original_layout = layout(&sidebar);
     assert_eq!(original_layout.len(), 3);
     assert!(

@@ -1058,7 +1058,6 @@ fn original_sidebar_projects_worktrees_tabs_and_splits_use_the_server() {
         !label_exists(runner, "Connecting to server…")
     });
     shortcut(&mut runner, "p", Modifiers::ALT);
-    click_label(&mut runner, "Terminal");
     wait_for(&mut runner, |runner| {
         terminal_count(runner) == 2 && server.sessions().len() == 3
     });

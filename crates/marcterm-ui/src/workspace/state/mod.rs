@@ -447,15 +447,17 @@ impl AppState {
 
     /// The active panel's working directory.
     pub fn active_cwd(&self) -> Option<PathBuf> {
-        self.active_tab()
-            .and_then(|tab| tab.panels.handle(tab.active_panel))
-            .and_then(|handle| {
-                handle.cwd().or_else(|| {
-                    self.backend
-                        .as_ref()
-                        .and_then(|backend| backend.cwd(handle.id()))
-                })
-            })
+        let tab = self.active_tab()?;
+        self.panel_cwd(tab, tab.active_panel)
+    }
+
+    fn panel_cwd(&self, tab: &Tab, panel: AccessibilityId) -> Option<PathBuf> {
+        let handle = tab.panels.handle(panel)?;
+        handle.cwd().or_else(|| {
+            self.backend
+                .as_ref()
+                .and_then(|backend| backend.cwd(handle.id()))
+        })
     }
 
     /// New tab in the active tab's project (if any), inheriting its cwd.
@@ -815,20 +817,24 @@ impl AppState {
         }
     }
 
-    pub fn split_worktree_shell(
+    pub fn split_terminal(
         mut station: AppStation,
         tab_id: TabId,
         source: AccessibilityId,
         axis: Axis,
-    ) -> Result<AccessibilityId, TerminalError> {
+    ) {
         let mut state = station.write_channel(AppChannel::Tabs);
-        let cwd = state
-            .tab(tab_id)
-            .and_then(|tab| tab.worktree.clone())
-            .ok_or(TerminalError::Closed)?;
-        let (panel_id, handle) = state.split_at(tab_id, source, Some(cwd), axis)?;
-        Self::wire_panel(station, &mut state, tab_id, panel_id, handle);
-        Ok(panel_id)
+        let cwd = state.tab(tab_id).and_then(|tab| {
+            state
+                .panel_cwd(tab, source)
+                .or_else(|| tab.worktree.clone())
+        });
+        match state.split_at(tab_id, source, cwd, axis) {
+            Ok((panel_id, handle)) => {
+                Self::wire_panel(station, &mut state, tab_id, panel_id, handle)
+            }
+            Err(error) => state.notice = Some(error.to_string()),
+        }
     }
 
     /// New plain tab in `project`, or a loose one when `None`.

@@ -1,6 +1,5 @@
 mod bot_profiles;
 mod panel;
-mod panel_chooser;
 mod shortcuts;
 mod tab_bar;
 mod tab_content;
@@ -11,13 +10,12 @@ use freya::radio::*;
 use freya::router::{Outlet, RouterContext};
 use marcterm_ui::ModalHost;
 use marcterm_ui::remote::ClientContext;
-use marcterm_ui::state::{AppAction, AppChannel, AppStation, Axis, BotState, Modal};
+use marcterm_ui::state::{AppAction, AppChannel, AppState, AppStation, Axis, BotState, Modal};
 use marcterm_ui::workspace::ServerWorkspace;
 
 use crate::shell::workspace::{
     bot_profiles::BotEditorHost,
     panel::AltHeld,
-    panel_chooser::SplitChooser,
     shortcuts::Shortcut,
     tab_bar::TabBar,
     tab_content::ExpandedPanel,
@@ -82,14 +80,11 @@ impl Component for DesktopWorkspace {
         });
         let expanded_panel = ExpandedPanel(use_state(|| None));
         use_provide_context(move || expanded_panel);
-        let chooser = SplitChooser(use_state(|| None));
-        use_provide_context(move || chooser);
         let mut radio = use_radio(AppChannel::Tabs);
         let bots = use_radio(AppChannel::Bots);
         let station: AppStation = use_radio_station();
         let router = use_hook(RouterContext::get);
         use_side_effect(move || BotState::ensure_catalog(station));
-        use_side_effect(move || chooser.reconcile(radio));
         use_side_effect(move || BotState::reconcile(radio, bots));
         let mut previous_route = None;
         use_side_effect(move || {
@@ -188,6 +183,7 @@ impl Component for DesktopWorkspace {
                     let target = station
                         .peek()
                         .active_tab()
+                        .filter(|tab| !tab.is_standalone_bot())
                         .map(|tab| (tab.id, tab.active_panel));
                     if let Some((tab, panel)) = target {
                         let axis = if shortcut == Shortcut::SplitHorizontal {
@@ -195,7 +191,9 @@ impl Component for DesktopWorkspace {
                         } else {
                             Axis::Vertical
                         };
-                        chooser.split(radio, station, tab, panel, axis);
+                        let ExpandedPanel(mut expansion) = expanded_panel;
+                        expansion.set_if_modified(None);
+                        AppState::split_terminal(station, tab, panel, axis);
                     }
                 }
                 Shortcut::ClosePanel => {

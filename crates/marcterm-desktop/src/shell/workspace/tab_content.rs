@@ -4,10 +4,9 @@ use freya::animation::*;
 use freya::prelude::*;
 use freya::radio::*;
 
-use marcterm_ui::state::{AppChannel, Axis, PanelNode, TabId};
+use marcterm_ui::state::{AppChannel, PanelNode, TabId};
 
 use crate::shell::workspace::panel::Panel;
-use crate::shell::workspace::panel_chooser::{PanelChooser, SplitChooser, SplitRequest};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct ExpandedPanel(pub State<Option<(TabId, AccessibilityId)>>);
@@ -39,7 +38,6 @@ impl Component for TabContent {
             .expect("desktop expansion state")
             .0;
         let mut workspace_area = use_state(Area::zero);
-        let chooser = use_hook(SplitChooser::get);
 
         use_side_effect(move || {
             let expanded = *expanded_panel.read();
@@ -59,10 +57,6 @@ impl Component for TabContent {
         let font_family = state.font_family.as_deref();
 
         if let Some(tab) = state.tab(self.tab_id) {
-            let active_request = chooser.0.read();
-            let request = active_request
-                .as_ref()
-                .filter(|request| request.tab == tab.id);
             let expanded = expanded_panel
                 .read()
                 .filter(|(tab_id, panel_id)| {
@@ -110,7 +104,6 @@ impl Component for TabContent {
                             &tab.panels.leaves(),
                             expanded,
                             *workspace_area.read(),
-                            request,
                         )),
                 )
         } else {
@@ -128,11 +121,11 @@ impl TabContent {
         leaves: &[AccessibilityId],
         expanded: Option<AccessibilityId>,
         workspace_area: Area,
-        request: Option<&SplitRequest>,
     ) -> Element {
         match node {
-            PanelNode::Leaf(panel_id, handle, ..) => {
-                let terminal = rect().expanded().child(
+            PanelNode::Leaf(panel_id, handle, ..) => rect()
+                .expanded()
+                .child(
                     rect()
                         .expanded()
                         .layer(Layer::OverlayLevel(1))
@@ -164,25 +157,8 @@ impl TabContent {
                                     tab_id,
                                 }),
                         ),
-                );
-                if let Some(request) = request.filter(|request| request.source == *panel_id) {
-                    let direction = match request.axis {
-                        Axis::Horizontal => Direction::Horizontal,
-                        Axis::Vertical => Direction::Vertical,
-                    };
-                    ResizableContainer::new()
-                        .direction(direction)
-                        .panel(ResizablePanel::new(PanelSize::percent(50.)).child(terminal))
-                        .panel(
-                            ResizablePanel::new(PanelSize::percent(50.)).child(PanelChooser {
-                                request: request.clone(),
-                            }),
-                        )
-                        .into_element()
-                } else {
-                    terminal.into_element()
-                }
-            }
+                )
+                .into_element(),
             PanelNode::Horizontal(left, right) | PanelNode::Vertical(left, right) => {
                 ResizableContainer::new()
                     .direction(if matches!(node, PanelNode::Horizontal(..)) {
@@ -199,7 +175,6 @@ impl TabContent {
                             leaves,
                             expanded,
                             workspace_area,
-                            request,
                         )),
                     )
                     .panel(
@@ -211,7 +186,6 @@ impl TabContent {
                             leaves,
                             expanded,
                             workspace_area,
-                            request,
                         )),
                     )
                     .into_element()

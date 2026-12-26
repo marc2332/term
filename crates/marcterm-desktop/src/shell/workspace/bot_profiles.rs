@@ -1,8 +1,6 @@
 use freya::prelude::*;
 use freya::radio::{use_radio, use_radio_station};
-use marcterm_protocol::{
-    AgentIcon, AgentIconColor, AgentProfileDraft, AgentProfileSummary, UpdateAgentProfile,
-};
+use marcterm_protocol::{AgentIcon, AgentIconColor, AgentProfileDraft, UpdateAgentProfile};
 use marcterm_ui::BotIcon;
 use marcterm_ui::remote::ClientContext;
 use marcterm_ui::state::{AppChannel, AppStation, BotEditorRequest, BotState, TabId};
@@ -11,16 +9,6 @@ pub(super) const PROFILE_ICON_SIZE: f32 = 15.;
 
 pub(super) fn profile_icon(icon: BotIcon) -> Rect {
     icon.badge(PROFILE_ICON_SIZE)
-}
-
-pub(super) fn profile_label(profile: &AgentProfileSummary) -> Rect {
-    rect()
-        .width(Size::fill())
-        .horizontal()
-        .cross_align(Alignment::Center)
-        .spacing(6.)
-        .maybe_child(BotIcon::for_profile(profile).map(profile_icon))
-        .child(label().text(profile.name.clone()).max_lines(1))
 }
 
 #[derive(PartialEq)]
