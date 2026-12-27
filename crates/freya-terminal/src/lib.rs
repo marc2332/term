@@ -83,6 +83,7 @@ pub mod handle;
 mod output;
 pub mod parser;
 mod rendering;
+mod scrollbar;
 mod url;
 
 /// Prelude module for convenient imports.

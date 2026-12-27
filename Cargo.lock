@@ -2129,8 +2129,10 @@ name = "freya-terminal"
 version = "0.6.0-alpha.5"
 dependencies = [
  "freya",
+ "freya-components",
  "freya-core",
  "freya-engine",
+ "freya-sdk",
  "freya-testing",
  "futures-channel",
  "futures-lite",

@@ -24,7 +24,7 @@ pub(crate) enum CachedRow {
 }
 
 /// Single renderer that draws the terminal background, a row's cell
-/// backgrounds, glyph runs, selection overlay, cursor, and scrollbar.
+/// backgrounds, glyph runs, selection overlay, and cursor.
 pub(crate) struct Renderer<'a> {
     pub canvas: &'a Canvas,
     pub paint: &'a mut Paint,
@@ -88,52 +88,6 @@ impl Renderer<'_> {
             self.canvas
                 .draw_text_blob(&blob, (left, y + self.baseline_offset), self.paint);
         }
-    }
-
-    pub fn render_scrollbar(
-        &mut self,
-        scroll_offset: usize,
-        total_scrollback: usize,
-        rows_count: usize,
-    ) {
-        let viewport_height = self.area.height();
-        let total_rows = rows_count + total_scrollback;
-        let total_content_height = total_rows as f32 * self.line_height;
-
-        let scrollbar_height = (viewport_height * viewport_height / total_content_height).max(20.0);
-        let track_height = viewport_height - scrollbar_height;
-        let scroll_ratio = scroll_offset as f32 / total_scrollback as f32;
-        let thumb_y = self.area.min_y() + track_height * (1.0 - scroll_ratio);
-
-        let scrollbar_x = self.area.max_x() - 4.0;
-        let corner_radius = 2.0;
-
-        self.paint.set_anti_alias(true);
-        self.paint.set_color(Color::from_argb(50, 0, 0, 0));
-        self.canvas.draw_round_rect(
-            SkRect::new(
-                scrollbar_x,
-                self.area.min_y(),
-                self.area.max_x(),
-                self.area.max_y(),
-            ),
-            corner_radius,
-            corner_radius,
-            self.paint,
-        );
-
-        self.paint.set_color(Color::from_argb(60, 255, 255, 255));
-        self.canvas.draw_round_rect(
-            SkRect::new(
-                scrollbar_x,
-                thumb_y,
-                self.area.max_x(),
-                thumb_y + scrollbar_height,
-            ),
-            corner_radius,
-            corner_radius,
-            self.paint,
-        );
     }
 
     pub fn render_cell_backgrounds(&mut self, row: &[TermCell], y: f32) {

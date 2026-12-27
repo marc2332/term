@@ -20,6 +20,7 @@ use crate::{
     graphics::PlacedImage,
     handle::TerminalHandle,
     rendering::Renderer,
+    scrollbar::TerminalScrollbar,
 };
 
 /// Cached layout measurements and font for text drawing.
@@ -42,6 +43,7 @@ pub struct Terminal {
     foreground: Color,
     background: Color,
     selection_color: Color,
+    show_scrollbar: bool,
     on_measured: Option<EventHandler<(f32, f32)>>,
     event_handlers: EventHandlers,
 }
@@ -53,6 +55,7 @@ impl PartialEq for Terminal {
             && self.font_families == other.font_families
             && self.foreground == other.foreground
             && self.background == other.background
+            && self.show_scrollbar == other.show_scrollbar
             && self.event_handlers.len() == other.event_handlers.len()
     }
 }
@@ -70,6 +73,7 @@ impl Terminal {
             foreground: (220, 220, 220).into(),
             background: (10, 10, 10).into(),
             selection_color: (60, 179, 214, 0.3).into(),
+            show_scrollbar: true,
             on_measured: None,
             event_handlers: EventHandlers::default(),
         }
@@ -77,6 +81,12 @@ impl Terminal {
 
     pub fn selection_color(mut self, selection_color: impl Into<Color>) -> Self {
         self.selection_color = selection_color.into();
+        self
+    }
+
+    /// Shows the interactive scrollbar when the terminal has scrollback.
+    pub fn show_scrollbar(mut self, show_scrollbar: bool) -> Self {
+        self.show_scrollbar = show_scrollbar;
         self
     }
 
@@ -355,19 +365,20 @@ impl ElementExt for Terminal {
                 }
             }
         }
-
-        if total_scrollback > 0 {
-            renderer.render_scrollbar(display_offset, total_scrollback, screen_lines);
-        }
     }
 }
 
 impl From<Terminal> for Element {
     fn from(value: Terminal) -> Self {
+        let children = if value.show_scrollbar {
+            vec![TerminalScrollbar(value.handle.clone()).into_element()]
+        } else {
+            Vec::new()
+        };
         Element::Element {
             key: DiffKey::None,
             element: Rc::new(value),
-            elements: Vec::new().into(),
+            elements: children.into(),
         }
     }
 }
