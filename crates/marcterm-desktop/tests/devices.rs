@@ -2089,6 +2089,16 @@ fn desktop_sidebar_tab_menu_requires_right_click_instead_of_long_press() {
         runner.sync_and_update();
     };
 
+    click_action(&mut runner, "Collapse Sidebar");
+    wait_for(&mut runner, |runner| {
+        device_status_exists(runner, "Expand Sidebar") && label_exists(runner, "1")
+    });
+    open_menu(&mut runner, "1");
+    assert!(!label_exists(&runner, "Rename"));
+    assert!(!label_exists(&runner, "Close"));
+    click_action(&mut runner, "Expand Sidebar");
+    wait_for(&mut runner, |runner| label_exists(runner, "Terminal"));
+
     open_menu(&mut runner, "Terminal");
     assert!(label_exists(&runner, "Rename"));
     assert!(label_exists(&runner, "Close"));

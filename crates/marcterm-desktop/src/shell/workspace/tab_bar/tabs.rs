@@ -11,7 +11,7 @@ use crate::shell::chrome::rename::use_rename;
 use crate::shell::routes::Route;
 use crate::shell::workspace::tab_bar::TRAILING_INSET;
 use crate::shell::workspace::tab_bar::menus::{copy_path_item, show_sidebar_menu};
-use marcterm_ui::state::{AppAction, AppChannel, AppRadio, TabId};
+use marcterm_ui::state::{AppAction, AppChannel, AppRadio, AppStation, TabId};
 use marcterm_ui::{BotIcon, ProgramIcon};
 use marcterm_ui::{TerminalProgress, WorkspaceRow};
 
@@ -60,6 +60,7 @@ impl Component for TabButton {
         let is_active = self.is_active;
         let theme = use_theme();
         let mut radio = use_radio(AppChannel::Tabs);
+        let station: AppStation = use_radio_station();
         let router = use_hook(RouterContext::get);
         let mut hovered = use_state(|| false);
         let rename =
@@ -99,7 +100,7 @@ impl Component for TabButton {
         let separator_color = theme.read().color(ColorRole::Border);
         let open_menu: EventHandler<bool> = (move |from_down: bool| {
             let rename_title = custom_title.clone();
-            let (in_group, path) = match radio.read().tab(tab_id) {
+            let (in_group, path) = match station.peek().tab(tab_id) {
                 Some(tab) => (
                     tab.group.is_some(),
                     tab.panels
@@ -178,7 +179,7 @@ impl Component for TabButton {
             .compact()
             .background(background)
             .color(text_color)
-            .on_pointer_down(on_pointer_down)
+            .maybe(!self.collapsed, |el| el.on_pointer_down(on_pointer_down))
             .on_press(on_press)
             .ripple()
             .color((230, 230, 230))
@@ -231,7 +232,7 @@ impl Component for TabButton {
             .on_pointer_out(on_pointer_out)
             .child(
                 LongPress::new(on_long_press)
-                    .enabled(!is_editing)
+                    .enabled(!self.collapsed && !is_editing)
                     .child(button),
             )
     }

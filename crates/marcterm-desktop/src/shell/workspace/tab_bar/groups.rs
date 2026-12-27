@@ -191,7 +191,7 @@ impl Component for GroupRow {
         let on_long_press = move |_| touch_menu.call(false);
 
         LongPress::new(on_long_press)
-            .enabled(!is_editing)
+            .enabled(!self.compact && !is_editing)
             .height(Size::px(28.))
             .child(
                 Button::new()
@@ -200,7 +200,7 @@ impl Component for GroupRow {
                     .height(Size::px(28.))
                     .compact()
                     .color((150, 150, 150))
-                    .on_pointer_down(on_pointer_down)
+                    .maybe(!self.compact, |el| el.on_pointer_down(on_pointer_down))
                     .on_press(on_press)
                     .child(content),
             )

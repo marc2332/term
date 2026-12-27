@@ -107,10 +107,11 @@ impl Component for ProjectHeader {
             .on_pointer_out(on_pointer_out)
             .child(
                 LongPress::new(on_long_press)
+                    .enabled(!self.compact)
                     .height(Size::px(SECTION_HEIGHT))
                     .child(
                         section_button()
-                            .on_pointer_down(on_pointer_down)
+                            .maybe(!self.compact, |el| el.on_pointer_down(on_pointer_down))
                             .on_press(on_press)
                             .child(content),
                     ),
@@ -187,7 +188,7 @@ impl Component for WorktreeRow {
             }
         };
 
-        let open_menu: EventHandler<bool> = {
+        let open_menu = (!self.compact).then(|| {
             let is_main = self.is_main;
             (move |from_down: bool| {
                 let separator_color = theme.peek().color(ColorRole::Border);
@@ -205,7 +206,7 @@ impl Component for WorktreeRow {
                 )
             })
             .into()
-        };
+        });
 
         let content = if self.compact {
             rect().expanded().center().child(match tab {

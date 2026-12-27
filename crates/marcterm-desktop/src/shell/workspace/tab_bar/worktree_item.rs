@@ -11,7 +11,7 @@ pub(super) struct WorktreeItem {
     pub active: bool,
     pub muted_background: bool,
     pub on_press: EventHandler<Event<PressEventData>>,
-    pub open_menu: EventHandler<bool>,
+    pub open_menu: Option<EventHandler<bool>>,
 }
 
 impl WorktreeItem {
@@ -58,7 +58,7 @@ impl ComponentOwned for WorktreeItem {
                     .color((230, 230, 230))
                     .on_press(self.on_press)
                     .child(self.content),
-                Some(self.open_menu),
+                self.open_menu,
             ))
     }
 }

@@ -468,7 +468,7 @@ impl Component for BotRow {
                     active,
                     muted_background: false,
                     on_press: on_select.into(),
-                    open_menu: open_menu.into(),
+                    open_menu: Some(open_menu.into()),
                 }
                 .into_element()
             }
