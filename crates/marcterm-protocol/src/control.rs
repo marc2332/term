@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use crate::WorkspaceCommand;
+use crate::{TerminalSize, WorkspaceCommand};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -48,8 +48,8 @@ pub enum ControlCommand {
         session_id: String,
         attachment_id: String,
         generation: u64,
-        rows: u16,
-        columns: u16,
+        #[serde(flatten)]
+        size: TerminalSize,
     },
     TakeTerminalControl {
         request_id: u64,

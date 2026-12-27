@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use axum::extract::ws::Message;
 use futures::{Sink, Stream, task::AtomicWaker};
-use marcterm_protocol::ClientCommand;
+use marcterm_protocol::{ClientCommand, TerminalSize};
 use marcterm_server::{
     auth::Auth,
     keys::ApiKeys,
@@ -148,7 +148,7 @@ impl Fixture {
 
     async fn block_output(&self) {
         self.gate.blocked.store(true, Ordering::SeqCst);
-        self.session.resize(25, 80).unwrap();
+        self.session.resize(TerminalSize::new(25, 80)).unwrap();
         tokio::time::timeout(Duration::from_secs(5), self.gate.pending.notified())
             .await
             .unwrap();
@@ -200,10 +200,7 @@ async fn demotion_blocks_old_input_while_output_is_pending() {
     fixture.block_output().await;
     let replacement = fixture.session.take_control().unwrap();
     fixture
-        .command(ClientCommand::Resize {
-            rows: 90,
-            columns: 90,
-        })
+        .command(ClientCommand::Resize(TerminalSize::new(90, 90)))
         .await;
     fixture.command(ClientCommand::TakeControl).await;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -225,10 +222,7 @@ async fn revocation_stops_input_even_with_a_pending_output_write() {
         .remove(&fixture.key_id)
         .unwrap();
     fixture
-        .command(ClientCommand::Resize {
-            rows: 90,
-            columns: 90,
-        })
+        .command(ClientCommand::Resize(TerminalSize::new(90, 90)))
         .await;
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {

@@ -65,6 +65,7 @@ impl TerminalImages {
     pub(crate) fn visible<'a>(
         &'a self,
         graphics: &Graphics,
+        columns: usize,
         viewport: &OverlayViewport,
     ) -> Vec<PlacedImage<'a>> {
         let mut images = Vec::new();
@@ -81,13 +82,23 @@ impl TerminalImages {
         }
         for placement in graphics.kitty_placements.values() {
             if let Some(image) = self.images.get(&kitty_image_key(placement.image_id))
-                && let Some(geometry) = kitty_overlay_geometry(
+                && let Some(mut geometry) = kitty_overlay_geometry(
                     placement,
                     image.width() as usize,
                     image.height() as usize,
                     viewport,
                 )
             {
+                // Full-grid frames use integer PTY pixels, but pointer hit testing uses fractional cells.
+                if geometry.x == viewport.origin_x
+                    && geometry.y == viewport.origin_y
+                    && geometry.width == columns as f32 * graphics.cell_width
+                    && geometry.height == viewport.screen_lines as f32 * graphics.cell_height
+                {
+                    geometry.width = columns as f32 * viewport.cell_width;
+                    geometry.height = viewport.screen_lines as f32 * viewport.cell_height;
+                }
+
                 images.push(PlacedImage {
                     image,
                     geometry,

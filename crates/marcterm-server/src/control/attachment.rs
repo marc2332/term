@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use marcterm_protocol::{ControlError, ControlEvent};
+use marcterm_protocol::{ControlError, ControlEvent, TerminalSize};
 use tokio::sync::watch;
 
 use crate::api::ServerState;
@@ -39,7 +39,7 @@ impl AttachmentRegistry {
 
 pub(crate) enum TerminalWork {
     Input(Arc<ControllerLease>, Vec<u8>),
-    Resize(Arc<ControllerLease>, u16, u16),
+    Resize(Arc<ControllerLease>, TerminalSize),
     TakeControl(u64),
 }
 
@@ -201,7 +201,7 @@ impl Attachment {
                         if self.is_stopped() || !state.auth.valid(&self.token).await { return; }
                         let applied = match command {
                             TerminalWork::Input(lease, data) => tokio::task::spawn_blocking(move || lease.write(&data)).await,
-                            TerminalWork::Resize(lease, rows, columns) => tokio::task::spawn_blocking(move || lease.resize(rows, columns)).await,
+                            TerminalWork::Resize(lease, size) => tokio::task::spawn_blocking(move || lease.resize(size)).await,
                             TerminalWork::TakeControl(request_id) => {
                                 let session = self.session.clone();
                                 let lease = match tokio::task::spawn_blocking(move || session.take_control()).await {

@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use marcterm_session::{CreateSession, Session, SharedTerminalEvent, TerminalEvent};
+use marcterm_session::{CreateSession, Session, SharedTerminalEvent, TerminalEvent, TerminalSize};
 use rio_vt::{
     ansi::CursorShape,
     crosswords::{
@@ -124,7 +124,7 @@ fn snapshots_restore_cursor_and_paste_mode_before_live_events() {
     let next_sequence = snapshot.sequence() + 1;
     let (replay, _) = session.session.subscribe(next_sequence).unwrap();
     assert!(replay.is_empty());
-    session.session.resize(32, 96).unwrap();
+    session.session.resize(TerminalSize::new(32, 96)).unwrap();
     let shared = receiver.try_recv().unwrap();
     let event = shared.event();
     assert!(matches!(

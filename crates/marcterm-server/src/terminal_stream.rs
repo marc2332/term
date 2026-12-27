@@ -184,9 +184,9 @@ impl TerminalConnection {
                                         return;
                                     }
                                 }
-                                ClientCommand::Resize { rows, columns } => {
+                                ClientCommand::Resize(size) => {
                                     if let Some(controller) = controller
-                                        && !matches!(tokio::task::spawn_blocking(move || controller.resize(rows, columns)).await, Ok(Ok(_))) {
+                                        && !matches!(tokio::task::spawn_blocking(move || controller.resize(size)).await, Ok(Ok(_))) {
                                         return;
                                     }
                                 }

@@ -3,6 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use futures::{SinkExt, StreamExt};
+use marcterm_protocol::TerminalSize;
 use marcterm_server::{
     api::{ServerState, router},
     auth::{Auth, random_id},
@@ -193,7 +194,10 @@ impl StreamFixture {
 async fn queued_updates_keep_sequence_order_and_flush_output_before_exit() {
     let mut fixture = StreamFixture::new().await;
     for index in 0..100 {
-        fixture.session.resize(25 + index, 80).unwrap();
+        fixture
+            .session
+            .resize(TerminalSize::new(25 + index, 80))
+            .unwrap();
     }
     fixture
         .input("printf 'STREAM_%s\\n' finished\nexit 7\n")
@@ -228,7 +232,7 @@ async fn queued_updates_keep_sequence_order_and_flush_output_before_exit() {
 #[tokio::test]
 async fn binary_output_keeps_sequence_order_through_resize_and_exit() {
     let mut fixture = StreamFixture::with_binary(true).await;
-    fixture.session.resize(30, 90).unwrap();
+    fixture.session.resize(TerminalSize::new(30, 90)).unwrap();
     fixture
         .input("printf 'BINARY_%s\\n' finished\nexit 7\n")
         .await;
@@ -262,7 +266,7 @@ async fn binary_output_keeps_sequence_order_through_resize_and_exit() {
 #[tokio::test]
 async fn sparse_updates_flush_without_waiting_for_a_full_batch() {
     let mut fixture = StreamFixture::new().await;
-    fixture.session.resize(30, 90).unwrap();
+    fixture.session.resize(TerminalSize::new(30, 90)).unwrap();
     let event = fixture.event().await;
     assert_eq!(event["type"], "resized");
     assert_eq!(event["rows"], 30);
@@ -273,7 +277,10 @@ async fn sparse_updates_flush_without_waiting_for_a_full_batch() {
 async fn lagged_streams_close_with_an_explicit_reconnect_reason() {
     let mut fixture = StreamFixture::new().await;
     for index in 0..300 {
-        fixture.session.resize(25 + index, 80).unwrap();
+        fixture
+            .session
+            .resize(TerminalSize::new(25 + index, 80))
+            .unwrap();
     }
     let Message::Close(Some(frame)) = fixture.message().await else {
         panic!("Expected lagged stream to close");
@@ -289,7 +296,10 @@ async fn revoked_credentials_do_not_receive_a_queued_batch() {
         .remove(&fixture.key_id)
         .unwrap();
     for index in 0..100 {
-        fixture.session.resize(25 + index, 80).unwrap();
+        fixture
+            .session
+            .resize(TerminalSize::new(25 + index, 80))
+            .unwrap();
     }
     assert!(matches!(fixture.message().await, Message::Close(_)));
 }

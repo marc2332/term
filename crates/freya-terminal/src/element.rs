@@ -224,8 +224,8 @@ impl ElementExt for Terminal {
         self.handle.resize_with_cell_size(
             target_rows,
             target_cols,
-            char_width.round().max(1.0) as u32,
-            line_height.round().max(1.0) as u32,
+            char_width.round().max(1.0) as u16,
+            line_height.round().max(1.0) as u16,
         );
 
         if let Some(on_measured) = &self.on_measured {
@@ -334,6 +334,7 @@ impl Terminal {
         let images = self.handle.images();
         let visible_images = images.visible(
             &term.graphics,
+            term.columns(),
             &OverlayViewport {
                 cell_width: measure.char_width,
                 cell_height: measure.line_height,

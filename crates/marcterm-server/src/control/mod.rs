@@ -338,13 +338,12 @@ impl ControlConnection {
                 session_id,
                 attachment_id,
                 generation,
-                rows,
-                columns,
+                size,
             } => (
                 session_id,
                 attachment_id,
                 Some(generation),
-                Some((Vec::new(), Some((rows, columns)))),
+                Some((Vec::new(), Some(size))),
                 None,
             ),
             ControlCommand::TakeTerminalControl {
@@ -380,7 +379,7 @@ impl ControlConnection {
                 );
             };
             match size {
-                Some((rows, columns)) => TerminalWork::Resize(lease, rows, columns),
+                Some(size) => TerminalWork::Resize(lease, size),
                 None => TerminalWork::Input(lease, data),
             }
         } else {

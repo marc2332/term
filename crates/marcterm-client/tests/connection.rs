@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use marcterm_client::{Connection, StreamCommand, StreamEvent, normalize_endpoint};
+use marcterm_protocol::TerminalSize;
 use marcterm_server::api::{ServerState, router};
 use marcterm_server::auth::{Auth, random_id};
 
@@ -336,6 +337,62 @@ fn api_keys_connect_and_revocation_invalidates_active_clients() {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn zoom_updates_pty_pixels_even_when_the_grid_is_unchanged() {
+    use marcterm_protocol::TerminalEvent;
+    use rustix::termios::tcgetwinsize;
+    use std::fs::File;
+
+    let server = Server::start();
+    server.runtime.block_on(async {
+        let connection = Connection::connect(&server.endpoint, &server.api_key, None)
+            .await
+            .unwrap();
+        let info = connection
+            .create_session_with_size(None, 26, 98)
+            .await
+            .unwrap();
+        let stream = connection.terminal(info.id.clone(), false).await.unwrap();
+        while !matches!(next_event(&stream), StreamEvent::Ready) {}
+        let session = server.state.sessions.lock().await[&info.id].clone();
+        let process = session.foreground_process().unwrap().unwrap();
+        let tty = File::open(format!("/proc/{}/fd/0", process.pid)).unwrap();
+        let sequence = session.info().unwrap().next_sequence;
+
+        for (pixel_width, pixel_height) in [(784, 442), (1078, 624)] {
+            let size = TerminalSize {
+                rows: 26,
+                columns: 98,
+                pixel_width,
+                pixel_height,
+            };
+            stream
+                .commands
+                .send_blocking(StreamCommand::Resize(size))
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    let actual = tcgetwinsize(&tty).unwrap();
+                    if (actual.ws_xpixel, actual.ws_ypixel) == (pixel_width, pixel_height) {
+                        assert_eq!((actual.ws_row, actual.ws_col), (26, 98));
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        let (replay, _) = session.subscribe(sequence).unwrap();
+        assert!(
+            !replay
+                .iter()
+                .any(|event| matches!(event, TerminalEvent::Resized { .. }))
+        );
+    });
+}
+
 #[test]
 fn real_client_logs_in_streams_and_reconnects_to_a_real_server() {
     let server = Server::start();
@@ -362,10 +419,12 @@ fn real_client_logs_in_streams_and_reconnects_to_a_real_server() {
         while !matches!(next_event(&stream), StreamEvent::Ready) {}
         stream
             .commands
-            .send_blocking(StreamCommand::Resize {
+            .send_blocking(StreamCommand::Resize(TerminalSize {
                 rows: 29,
                 columns: 91,
-            })
+                pixel_width: 819,
+                pixel_height: 522,
+            }))
             .unwrap();
         let command = if std::env::consts::OS == "windows" {
             "echo client-ready\r\n"
@@ -451,10 +510,7 @@ fn taking_control_transfers_input_and_sizing_without_recreating_the_session() {
         while !matches!(next_event(&original), StreamEvent::ControlChanged(false)) {}
         observer
             .commands
-            .send_blocking(StreamCommand::Resize {
-                rows: 33,
-                columns: 93,
-            })
+            .send_blocking(StreamCommand::Resize(TerminalSize::new(33, 93)))
             .unwrap();
         while !matches!(
             next_event(&observer),
@@ -465,10 +521,7 @@ fn taking_control_transfers_input_and_sizing_without_recreating_the_session() {
         ) {}
         original
             .commands
-            .send_blocking(StreamCommand::Resize {
-                rows: 61,
-                columns: 141,
-            })
+            .send_blocking(StreamCommand::Resize(TerminalSize::new(61, 141)))
             .unwrap();
         drop(original);
         observer

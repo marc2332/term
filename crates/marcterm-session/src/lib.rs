@@ -10,7 +10,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-pub use marcterm_protocol::{SharedTerminalEvent, TerminalEvent};
+pub use marcterm_protocol::{SharedTerminalEvent, TerminalEvent, TerminalSize};
 use rand::{RngCore, rngs::OsRng};
 
 use crate::terminal::TerminalState;
@@ -62,8 +62,7 @@ struct History {
     events: VecDeque<TerminalEvent>,
     bytes: usize,
     next_sequence: u64,
-    rows: u16,
-    columns: u16,
+    size: TerminalSize,
     exit: ExitPhase,
 }
 
@@ -185,8 +184,8 @@ impl ControllerLease {
         self.apply(|session| session.write(data))
     }
 
-    pub fn resize(&self, rows: u16, columns: u16) -> Result<bool, String> {
-        self.apply(|session| session.resize(rows, columns))
+    pub fn resize(&self, size: TerminalSize) -> Result<bool, String> {
+        self.apply(|session| session.resize(size))
     }
 
     fn apply(
@@ -327,8 +326,7 @@ impl Session {
                 events: VecDeque::new(),
                 bytes: 0,
                 next_sequence: 0,
-                rows: request.rows,
-                columns: request.columns,
+                size: TerminalSize::new(request.rows, request.columns),
                 exit: ExitPhase::Running,
             }),
             events,
@@ -457,8 +455,8 @@ impl Session {
         Ok(SessionInfo {
             id: self.id.clone(),
             cwd: self.cwd.clone(),
-            rows: history.rows,
-            columns: history.columns,
+            rows: history.size.rows,
+            columns: history.size.columns,
             controller_attached,
             root_is_shell: self.root_is_shell,
             exited: history.exit.code().is_some(),
@@ -499,8 +497,8 @@ impl Session {
             let data = history.terminal.snapshot();
             let mut replay = vec![TerminalEvent::Snapshot {
                 sequence: history.next_sequence - 1 - u64::from(history.exit.published()),
-                rows: history.rows,
-                columns: history.columns,
+                rows: history.size.rows,
+                columns: history.size.columns,
                 data,
             }];
             if history.exit.published()
@@ -568,26 +566,37 @@ impl Session {
             .map_err(|error| error.to_string())
     }
 
-    pub fn resize(&self, rows: u16, columns: u16) -> Result<(), String> {
+    pub fn resize(&self, size: TerminalSize) -> Result<(), String> {
+        let TerminalSize {
+            rows,
+            columns,
+            pixel_width,
+            pixel_height,
+        } = size;
         validate_size(rows, columns)?;
         let master = self.master.lock().map_err(|_| "Terminal unavailable")?;
         let mut history = self
             .history
             .lock()
             .map_err(|_| "Terminal state unavailable")?;
-        if history.rows == rows && history.columns == columns {
+        if history.size == size {
             return Ok(());
         }
+
         master
             .resize(PtySize {
                 rows,
                 cols: columns,
-                pixel_width: 0,
-                pixel_height: 0,
+                pixel_width,
+                pixel_height,
             })
             .map_err(|error| error.to_string())?;
-        history.rows = rows;
-        history.columns = columns;
+        let previous = std::mem::replace(&mut history.size, size);
+        // Pixel-only changes notify the PTY but don't change the replay grid.
+        if previous.rows == rows && previous.columns == columns {
+            return Ok(());
+        }
+
         let sequence = history.next_sequence;
         self.append(
             &mut history,

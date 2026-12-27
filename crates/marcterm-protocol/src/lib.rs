@@ -28,10 +28,35 @@ use serde::{Deserialize, Serialize};
 pub const API_PROTOCOL_VERSION: u64 = 7;
 pub const BINARY_PROTOCOL: &str = "marcterm.binary.v1";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct TerminalSize {
+    pub rows: u16,
+    pub columns: u16,
+    #[serde(default, skip_serializing_if = "TerminalSize::unknown")]
+    pub pixel_width: u16,
+    #[serde(default, skip_serializing_if = "TerminalSize::unknown")]
+    pub pixel_height: u16,
+}
+
+impl TerminalSize {
+    pub fn new(rows: u16, columns: u16) -> Self {
+        Self {
+            rows,
+            columns,
+            pixel_width: 0,
+            pixel_height: 0,
+        }
+    }
+
+    fn unknown(pixels: &u16) -> bool {
+        *pixels == 0
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientCommand {
     Input { data: Vec<u8> },
-    Resize { rows: u16, columns: u16 },
+    Resize(TerminalSize),
     TakeControl,
 }

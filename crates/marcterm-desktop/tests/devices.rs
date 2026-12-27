@@ -9,7 +9,9 @@ use futures::executor::block_on;
 use marcterm_android::shell::{AndroidEnvironment, AndroidShell, KeyboardControl};
 use marcterm_client::{Connection, StreamCommand, StreamEvent};
 use marcterm_desktop::shell::DesktopShell;
-use marcterm_protocol::{AgentProfileDraft, TabId, WorkspaceCommand, WorkspacePanel, WorkspaceTab};
+use marcterm_protocol::{
+    AgentProfileDraft, TabId, TerminalSize, WorkspaceCommand, WorkspacePanel, WorkspaceTab,
+};
 use marcterm_secrets::{ExposeSecret, Secrets};
 use marcterm_server::api::{ServerState, router};
 use marcterm_server::auth::{Auth, random_id};
@@ -1853,10 +1855,7 @@ fn observed_terminal_can_take_control_and_fit_its_own_viewport() {
     });
     original
         .commands
-        .send_blocking(StreamCommand::Resize {
-            rows: 37,
-            columns: 120,
-        })
+        .send_blocking(StreamCommand::Resize(TerminalSize::new(37, 120)))
         .unwrap();
     wait_for(&mut runner, |_| server.sessions()[0].columns == 120);
     click_label(&mut runner, "Phone controller");

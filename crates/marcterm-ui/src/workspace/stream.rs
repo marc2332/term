@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use freya::prelude::*;
 use freya::terminal::*;
 use marcterm_client::{StreamCommand, StreamEvent, TerminalEvents};
-use marcterm_protocol::AgentPanel;
+use marcterm_protocol::{AgentPanel, TerminalSize};
 
 use crate::workspace::{RemotePhase, WorkspaceBackend};
 
@@ -63,7 +63,7 @@ struct ServerPtyBackend {
     applying_size: Rc<Cell<bool>>,
     viewport: Rc<Cell<(u16, u16)>>,
     measured: Option<async_channel::Sender<()>>,
-    sent_size: Rc<Cell<Option<(u16, u16)>>>,
+    sent_size: Rc<Cell<Option<TerminalSize>>>,
     preserved: State<HashSet<TerminalId>>,
     id: TerminalId,
 }
@@ -92,14 +92,23 @@ impl TerminalBackend for ServerPtyBackend {
         Ok(())
     }
 
-    /// Records measured size and sends changed dimensions when ownership and sizing policy allow it.
     fn resize(&mut self, rows: u16, columns: u16) {
+        self.resize_with_pixels(rows, columns, 0, 0);
+    }
+
+    /// Records measured size and sends changed dimensions when ownership and sizing policy allow it.
+    fn resize_with_pixels(&mut self, rows: u16, columns: u16, pixel_width: u16, pixel_height: u16) {
         if self.applying_size.get() {
             return;
         }
 
-        let size = (rows.clamp(1, 1000), columns.clamp(1, 1000));
-        self.viewport.set(size);
+        let size = TerminalSize {
+            rows: rows.clamp(1, 1000),
+            columns: columns.clamp(1, 1000),
+            pixel_width,
+            pixel_height,
+        };
+        self.viewport.set((size.rows, size.columns));
         if let Some(measured) = self.measured.take() {
             let _ = measured.try_send(());
         }
@@ -111,12 +120,7 @@ impl TerminalBackend for ServerPtyBackend {
             return;
         }
         if let Some(sender) = self.commands.borrow().as_ref()
-            && sender
-                .try_send(StreamCommand::Resize {
-                    rows: size.0,
-                    columns: size.1,
-                })
-                .is_ok()
+            && sender.try_send(StreamCommand::Resize(size)).is_ok()
         {
             self.sent_size.set(Some(size));
         }

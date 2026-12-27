@@ -16,6 +16,17 @@ pub trait TerminalBackend {
 
     /// Resize the backend to `rows` and `cols`.
     fn resize(&mut self, rows: u16, cols: u16);
+
+    /// Report the physical pixel dimensions of the grid to pixel-aware PTYs.
+    fn resize_with_pixels(
+        &mut self,
+        rows: u16,
+        columns: u16,
+        _pixel_width: u16,
+        _pixel_height: u16,
+    ) {
+        self.resize(rows, columns);
+    }
 }
 
 /// Sends program output to the terminal grid. The terminal closes once every clone is dropped.

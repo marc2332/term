@@ -450,8 +450,8 @@ impl TerminalHandle {
         let (cell_width, cell_height) = {
             let term = self.term();
             (
-                term.graphics.cell_width as u32,
-                term.graphics.cell_height as u32,
+                term.graphics.cell_width as u16,
+                term.graphics.cell_height as u16,
             )
         };
         self.resize_with_cell_size(rows, cols, cell_width, cell_height);
@@ -461,12 +461,17 @@ impl TerminalHandle {
         &self,
         rows: u16,
         cols: u16,
-        cell_width: u32,
-        cell_height: u32,
+        cell_width: u16,
+        cell_height: u16,
     ) {
         // Backend first so SIGWINCH reaches the program before we update locally.
         if let Some(backend) = &mut *self.backend.borrow_mut() {
-            backend.resize(rows, cols);
+            backend.resize_with_pixels(
+                rows,
+                cols,
+                cols.saturating_mul(cell_width),
+                rows.saturating_mul(cell_height),
+            );
         }
 
         let mut term = self.term.borrow_mut();
@@ -488,7 +493,9 @@ impl TerminalHandle {
         self.row_cache.borrow_mut().set_capacity(rows as usize);
     }
 
-    fn grid_size(rows: u16, cols: u16, cell_width: u32, cell_height: u32) -> CrosswordsSize {
+    fn grid_size(rows: u16, cols: u16, cell_width: u16, cell_height: u16) -> CrosswordsSize {
+        let cell_width = u32::from(cell_width);
+        let cell_height = u32::from(cell_height);
         CrosswordsSize::new_with_dimensions(
             usize::from(cols),
             usize::from(rows),

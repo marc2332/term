@@ -71,12 +71,16 @@ impl TerminalBackend for PtyBackend {
     }
 
     fn resize(&mut self, rows: u16, cols: u16) {
+        self.resize_with_pixels(rows, cols, 0, 0);
+    }
+
+    fn resize_with_pixels(&mut self, rows: u16, cols: u16, pixel_width: u16, pixel_height: u16) {
         if let Some(master) = &self.master {
             let _ = master.resize(PtySize {
                 rows,
                 cols,
-                pixel_width: 0,
-                pixel_height: 0,
+                pixel_width,
+                pixel_height,
             });
         }
     }

@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use freya::prelude::*;
 use freya_terminal::prelude::*;
@@ -35,28 +38,38 @@ struct ImageTest {
     handle: TerminalHandle,
     output: TerminalOutput,
     replies: Replies,
+    cell_size: Rc<Cell<(f32, f32)>>,
 }
 
 impl ImageTest {
     fn new(scrollback: usize) -> Self {
-        fn app() -> impl IntoElement {
+        Self::with_width(scrollback, 80.)
+    }
+
+    fn with_width(scrollback: usize, width: f32) -> Self {
+        let cell_size = Rc::new(Cell::new((0., 0.)));
+        let measured = cell_size.clone();
+        let app = move || {
             let handle = use_consume::<TerminalHandle>();
+            let measured = measured.clone();
+            let on_measured = move |size| measured.set(size);
             let on_wheel = {
                 let handle = handle.clone();
                 move |event: Event<WheelEventData>| handle.wheel(event.delta_y, 0., 0.)
             };
 
-            rect()
-                .width(Size::px(80.))
-                .height(Size::px(96.))
-                .child(Terminal::new(handle).on_wheel(on_wheel))
-        }
+            rect().width(Size::px(width)).height(Size::px(96.)).child(
+                Terminal::new(handle)
+                    .on_measured(on_measured)
+                    .on_wheel(on_wheel),
+            )
+        };
 
         let output = Rc::new(RefCell::new(None));
         let replies = Replies::default();
         let (runner, handle) = TestingRunner::new(
             app,
-            (120., 96.).into(),
+            (width + 40., 96.).into(),
             |runner| {
                 runner.provide_root_context(|| {
                     TerminalHandle::new(
@@ -77,6 +90,7 @@ impl ImageTest {
             handle,
             output: output.take().unwrap(),
             replies,
+            cell_size,
         };
         test.send(&[b"\x1b[?25l"]);
         test
@@ -139,6 +153,23 @@ fn iterm_image_stays_inside_panel_and_clears_on_erase() {
 
     test.send(&[b"\x1b[H\x1b[J"]);
     assert!(!test.pixels().pixels().any(|pixel| pixel.0 == [0, 255, 0]));
+}
+
+#[test]
+fn full_grid_kitty_frame_reaches_the_last_clickable_column() {
+    let mut test = ImageTest::with_width(2, 480.);
+    let (cell_width, cell_height) = test.cell_size.get();
+    let (columns, rows) = {
+        let term = test.handle.term();
+        (term.columns(), term.screen_lines())
+    };
+    let width = columns * cell_width.round() as usize;
+    let height = rows * cell_height.round() as usize;
+    let data = "AP8A".repeat(width * height);
+    let frame = format!("\x1b_Ga=T,f=24,s={width},v={height},C=1,i=1;{data}\x1b\\");
+    test.send(&[frame.as_bytes()]);
+    let last_pixel = (columns as f32 * cell_width).floor() as u32 - 1;
+    assert_eq!(test.pixels().get_pixel(last_pixel, 2).0, [0, 255, 0]);
 }
 
 #[test]

@@ -1,6 +1,39 @@
 use marcterm_protocol::{
-    ConnectionEvent, EncodedFrame, ServerMessage, SharedTerminalEvent, TerminalEvent,
+    ClientCommand, ConnectionEvent, ControlCommand, EncodedFrame, ServerMessage,
+    SharedTerminalEvent, TerminalEvent, TerminalSize,
 };
+use serde_json::json;
+
+#[test]
+fn resize_preserves_legacy_fields_and_carries_optional_pixels() {
+    let legacy = json!({"type":"resize", "rows":26, "columns":98});
+    let ClientCommand::Resize(size) = serde_json::from_value(legacy.clone()).unwrap() else {
+        panic!("Expected resize");
+    };
+    assert_eq!(size, TerminalSize::new(26, 98));
+    assert_eq!(
+        serde_json::to_value(ClientCommand::Resize(size)).unwrap(),
+        legacy
+    );
+
+    let command = ControlCommand::TerminalResize {
+        session_id: "session".into(),
+        attachment_id: "attachment".into(),
+        generation: 7,
+        size: TerminalSize {
+            pixel_width: 1078,
+            pixel_height: 624,
+            ..size
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(command).unwrap(),
+        json!({
+            "type": "terminal_resize", "session_id":"session", "attachment_id":"attachment",
+            "generation":7, "rows":26, "columns":98, "pixel_width":1078, "pixel_height":624
+        })
+    );
+}
 
 #[test]
 fn binary_frames_round_trip_without_copying_cached_encoding() {

@@ -292,9 +292,9 @@ impl ControlAttachment {
                                 tokio::task::yield_now().await;
                             }
                         }
-                        StreamCommand::Resize { rows, columns } => {
+                        StreamCommand::Resize(size) => {
                             let Some(Some(generation)) = generation else { continue; };
-                            self.control.send(self.epoch, ControlCommand::TerminalResize { session_id: self.session_id.clone(), attachment_id: self.id.clone(), generation, rows, columns })?;
+                            self.control.send(self.epoch, ControlCommand::TerminalResize { session_id: self.session_id.clone(), attachment_id: self.id.clone(), generation, size })?;
                         }
                     }
                 }
