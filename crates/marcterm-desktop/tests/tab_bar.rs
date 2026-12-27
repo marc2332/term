@@ -725,6 +725,12 @@ fn worktree_agent_checkout_moves_the_same_live_panel_without_confirmation() {
         "The reported path is not a Git worktree"
     );
     assert!(is_standalone());
+    let split = || {
+        send_report(serde_json::json!({"panel": {
+            "action": "split", "command": ["/bin/sh"], "direction": "right", "cwd": worktree
+        }}))
+    };
+    assert!(split().contains("Standalone bots cannot be split"));
 
     assert_eq!(
         report_checkout(&fixture.directory.path().join("project/trunk")),
@@ -774,6 +780,49 @@ fn worktree_agent_checkout_moves_the_same_live_panel_without_confirmation() {
         let sessions = fixture.state.sessions.lock().await;
         assert!(std::sync::Arc::ptr_eq(&terminal, &sessions[&terminal.id]));
         assert!(terminal.is_running());
+    });
+
+    let focus = |sidebar: &Sidebar| {
+        sidebar.0.run_in(|| {
+            *Platform::get()
+                .current_window()
+                .focused_accessibility_id
+                .peek()
+        })
+    };
+    let panels = |sidebar: &Sidebar| {
+        let mut panels = sidebar.0.find_many(|node, element| {
+            let accessibility = element.accessibility();
+            if accessibility.builder.role() != AccessibilityRole::Terminal || !node.is_visible() {
+                return None;
+            }
+            Some((node.layout().area.min_x(), accessibility.a11y_id?))
+        });
+        panels.sort_by(|first, second| first.0.total_cmp(&second.0));
+        panels
+    };
+    sidebar.click_label(title);
+    sidebar.wait_for(|sidebar| panels(sidebar).len() == 1);
+    let created: serde_json::Value = serde_json::from_str(&split()).unwrap();
+    let child = created["panel_id"].as_str().unwrap();
+    sidebar.wait_for(|sidebar| panels(sidebar).len() == 2);
+    let panes = panels(&sidebar);
+    assert!(panes[0].0 < panes[1].0);
+    let caller = panes[0].1;
+    sidebar.wait_for(|sidebar| focus(sidebar) == panes[1].1);
+    let focus_caller = send_report(serde_json::json!({"panel": {
+        "action": "focus", "panel_id": terminal.id
+    }}));
+    assert_eq!(focus_caller.trim(), r#"{"focus_requested":true}"#);
+    sidebar.wait_for(|sidebar| focus(sidebar) == caller);
+    let close = send_report(serde_json::json!({"panel": {
+        "action": "close", "panel_id": child
+    }}));
+    assert_eq!(close.trim(), r#"{"closed":true}"#);
+    fixture.runtime.block_on(async {
+        let sessions = fixture.state.sessions.lock().await;
+        assert!(!sessions.contains_key(child));
+        assert!(sessions[&terminal.id].is_running());
     });
 }
 

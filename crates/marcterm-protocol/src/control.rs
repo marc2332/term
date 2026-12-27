@@ -15,6 +15,14 @@ pub const MAX_WORKTREE_SUBSCRIPTIONS: usize = 64;
 pub struct LayoutDocument {
     pub revision: u64,
     pub snapshot: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_focus: Option<PanelFocus>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct PanelFocus {
+    pub revision: u64,
+    pub session_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

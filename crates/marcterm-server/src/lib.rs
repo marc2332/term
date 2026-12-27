@@ -1,5 +1,7 @@
 #[cfg(unix)]
 mod agent_checkout;
+#[cfg(unix)]
+mod agent_panels;
 mod agents;
 pub mod api;
 pub mod auth;

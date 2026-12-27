@@ -11,6 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
 
+use crate::agent_panels::PanelAction;
 use crate::api::ApiError;
 use crate::api::ServerState;
 use crate::workspace::SharedLayout;
@@ -20,6 +21,9 @@ const MAX_REPORT_BYTES: usize = 4096;
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum PanelReport {
+    Panel {
+        panel: PanelAction,
+    },
     Checkout {
         worktree: String,
     },
@@ -109,6 +113,9 @@ impl CheckoutSocket {
                         ApiError::bad_request("Marcterm server is no longer available")
                     })?;
                     match report {
+                        PanelReport::Panel { panel } => {
+                            panel.execute(state, terminal.clone()).await
+                        }
                         PanelReport::Checkout { worktree } => {
                             if worktree.chars().any(char::is_control)
                                 || !Path::new(&worktree).is_absolute()
@@ -120,7 +127,7 @@ impl CheckoutSocket {
                             state
                                 .move_panel_to_checkout(&terminal, PathBuf::from(worktree))
                                 .await?;
-                            Ok("moved\n")
+                            Ok("moved\n".to_owned())
                         }
                         PanelReport::Title { title, role } => {
                             if title.is_none() && role.is_none() {
@@ -130,7 +137,7 @@ impl CheckoutSocket {
                                 workspace.set_agent_identity(&terminal, title, role)
                             })
                             .await?;
-                            Ok("titled\n")
+                            Ok("titled\n".to_owned())
                         }
                         PanelReport::Activity { activity } => {
                             let activity = match activity {
@@ -141,7 +148,7 @@ impl CheckoutSocket {
                                 workspace.set_agent_activity(&terminal, activity)
                             })
                             .await?;
-                            Ok("activity-set\n")
+                            Ok("activity-set\n".to_owned())
                         }
                         PanelReport::Lifecycle {
                             lifecycle: ReportedLifecycle::Quit,
@@ -150,7 +157,7 @@ impl CheckoutSocket {
                                 workspace.clear_detected_agent(&terminal)
                             })
                             .await?;
-                            Ok("identity-cleared\n")
+                            Ok("identity-cleared\n".to_owned())
                         }
                     }
                 }

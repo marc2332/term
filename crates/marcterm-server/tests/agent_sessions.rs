@@ -286,10 +286,7 @@ async fn stale_source_and_archive_do_not_misplace_bot() {
     fixture.state.shutdown().await;
 }
 
-#[tokio::test]
-async fn regular_terminal_can_move_and_report_identity_without_a_profile() {
-    let fixture = Fixture::new().await;
-    let (root, checkout) = create_checkouts(fixture.directory.path());
+async fn reporting_shell(fixture: &Fixture) -> (Value, String) {
     let executable = fixture.directory.path().join("reporting-shell");
     std::fs::write(&executable, "#!/bin/sh\nprintf '%s' \"$MARCTERM_CHECKOUT_SOCKET\" > socket.tmp\n/bin/mv socket.tmp socket\nexec /bin/sh\n").unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -301,16 +298,6 @@ async fn regular_terminal_can_move_and_report_identity_without_a_profile() {
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{shell}");
-    let tab_id = TabId::new();
-    let snapshot = json!({"projects": [{"root": root, "tabs": []}], "loose_tabs": [{"id": tab_id, "layout": {"Leaf": {"session_id": shell["id"]}}}]});
-    let (status, _) = fixture
-        .request(
-            Method::PUT,
-            "/api/workspace/layout",
-            json!({"revision": 1, "snapshot": snapshot}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
     let socket = tokio::time::timeout(std::time::Duration::from_secs(3), async {
         loop {
             if let Ok(path) =
@@ -324,17 +311,203 @@ async fn regular_terminal_can_move_and_report_identity_without_a_profile() {
     .await
     .unwrap();
 
-    async fn report_panel(socket: &str, report: Value) -> String {
-        let mut stream = UnixStream::connect(socket).await.unwrap();
-        stream
-            .write_all(report.to_string().as_bytes())
-            .await
-            .unwrap();
-        stream.shutdown().await.unwrap();
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).await.unwrap();
-        reply
+    (shell, socket)
+}
+
+async fn report_panel(socket: &str, report: Value) -> String {
+    let mut stream = UnixStream::connect(socket).await.unwrap();
+    stream
+        .write_all(report.to_string().as_bytes())
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await.unwrap();
+    reply
+}
+
+async fn two_panel_tabs(fixture: &Fixture) -> (String, String, String) {
+    let (shell, socket) = reporting_shell(fixture).await;
+    let (status, other) = fixture
+        .request(Method::POST, "/api/sessions", json!({"shell": "/bin/sh"}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let snapshot = json!({"projects": [], "loose_tabs": [
+        {"id": TabId::new(), "layout": {"Leaf": {"session_id": shell["id"]}}},
+        {"id": TabId::new(), "layout": {"Leaf": {"session_id": other["id"]}}}
+    ]});
+    let (status, _) = fixture
+        .request(
+            Method::PUT,
+            "/api/workspace/layout",
+            json!({"revision": 2, "snapshot": snapshot}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    (
+        socket,
+        shell["id"].as_str().unwrap().to_owned(),
+        other["id"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn split_below(socket: &str, cwd: &Path, target: &str) -> String {
+    report_panel(
+        socket,
+        json!({"panel": {
+            "action": "split", "command": ["/bin/sh"], "direction": "below",
+            "target_panel_id": target, "cwd": cwd
+        }}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn panel_actions_are_scoped_to_the_callers_tab() {
+    let fixture = Fixture::new().await;
+    let (socket, caller, other) = two_panel_tabs(&fixture).await;
+    let send = |panel: Value| report_panel(&socket, json!({"panel": panel}));
+    for action in ["focus", "close"] {
+        assert_eq!(
+            send(json!({"action": action, "panel_id": other})).await,
+            "Panel is not in this tab"
+        );
     }
+    assert_eq!(
+        send(json!({"action": "close", "panel_id": caller})).await,
+        "Cannot close the calling panel"
+    );
+    assert_eq!(
+        split_below(&socket, fixture.directory.path(), &other).await,
+        "Panel is not in this tab"
+    );
+    let list: Value = serde_json::from_str(&send(json!({"action": "list"})).await).unwrap();
+    assert_eq!(list["panels"].as_array().unwrap().len(), 1);
+    assert_eq!(list["panels"][0]["panel_id"], caller);
+    assert_eq!(list["panels"][0]["caller"], true);
+    assert_eq!(list["can_split"], true);
+    let sessions = fixture.state.sessions.lock().await;
+    assert_eq!(sessions.len(), 2);
+    assert!(sessions[&other].is_running());
+    drop(sessions);
+    fixture.state.shutdown().await;
+}
+
+#[tokio::test]
+async fn panel_split_runs_literal_arguments_in_the_requested_directory() {
+    let fixture = Fixture::new().await;
+    let (socket, _, _) = two_panel_tabs(&fixture).await;
+    let cwd = fixture.directory.path();
+    let split = |command: Value| {
+        report_panel(
+            &socket,
+            json!({"panel": {"action": "split", "command": command, "direction": "below", "cwd": cwd}}),
+        )
+    };
+    assert!(
+        split(json!(["/not/a/real/program"]))
+            .await
+            .contains("not found")
+    );
+    assert_eq!(fixture.state.sessions.lock().await.len(), 2);
+    let argument = "literal $(echo not-expanded)";
+    let reply = split(json!([
+        "sh",
+        "-c",
+        "printf '%s' \"$1\" > result && exec /bin/sh",
+        "sh",
+        argument
+    ]))
+    .await;
+    let created: Value = serde_json::from_str(&reply).unwrap();
+    assert!(created["panel_id"].is_string());
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while tokio::fs::read_to_string(cwd.join("result"))
+            .await
+            .as_deref()
+            .ok()
+            != Some(argument)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    fixture.state.shutdown().await;
+}
+
+#[tokio::test]
+async fn panel_split_targets_a_sibling_and_rejects_it_after_close() {
+    let fixture = Fixture::new().await;
+    let (socket, caller, other) = two_panel_tabs(&fixture).await;
+    let cwd = fixture.directory.path();
+    let send = |panel: Value| report_panel(&socket, json!({"panel": panel}));
+    let reply =
+        send(json!({"action": "split", "command": ["/bin/sh"], "direction": "below", "cwd": cwd}))
+            .await;
+    let created: Value = serde_json::from_str(&reply).unwrap();
+    let child = created["panel_id"].as_str().unwrap();
+    let list: Value = serde_json::from_str(&send(json!({"action": "list"})).await).unwrap();
+    let panels = list["panels"].as_array().unwrap();
+    assert_eq!(panels.len(), 2);
+    assert_eq!(panels[0]["panel_id"], caller);
+    assert_eq!(panels[0]["caller"], true);
+    assert_eq!(panels[1]["panel_id"], child);
+    let (_, document) = fixture
+        .request(Method::GET, "/api/workspace/layout", Value::Null)
+        .await;
+    assert_eq!(
+        document["snapshot"]["loose_tabs"][0]["layout"]["Vertical"][1]["Leaf"]["session_id"],
+        child
+    );
+    let nested: Value = serde_json::from_str(&split_below(&socket, cwd, child).await).unwrap();
+    let nested_id = nested["panel_id"].as_str().unwrap();
+    let (_, document) = fixture
+        .request(Method::GET, "/api/workspace/layout", Value::Null)
+        .await;
+    let layout = &document["snapshot"]["loose_tabs"][0]["layout"]["Vertical"];
+    assert_eq!(layout[0]["Leaf"]["session_id"], caller);
+    assert_eq!(layout[1]["Vertical"][0]["Leaf"]["session_id"], child);
+    assert_eq!(layout[1]["Vertical"][1]["Leaf"]["session_id"], nested_id);
+    assert_eq!(
+        send(json!({"action": "close", "panel_id": nested_id}))
+            .await
+            .trim(),
+        r#"{"closed":true}"#
+    );
+    assert_eq!(
+        split_below(&socket, cwd, nested_id).await,
+        "Panel is not in this tab"
+    );
+
+    assert_eq!(
+        send(json!({"action": "close", "panel_id": child}))
+            .await
+            .trim(),
+        r#"{"closed":true}"#
+    );
+    let sessions = fixture.state.sessions.lock().await;
+    assert_eq!(sessions.len(), 2);
+    assert!(sessions[&other].is_running());
+    drop(sessions);
+    fixture.state.shutdown().await;
+}
+
+#[tokio::test]
+async fn regular_terminal_can_move_and_report_identity_without_a_profile() {
+    let fixture = Fixture::new().await;
+    let (root, checkout) = create_checkouts(fixture.directory.path());
+    let (shell, socket) = reporting_shell(&fixture).await;
+    let tab_id = TabId::new();
+    let snapshot = json!({"projects": [{"root": root, "tabs": []}], "loose_tabs": [{"id": tab_id, "layout": {"Leaf": {"session_id": shell["id"]}}}]});
+    let (status, _) = fixture
+        .request(
+            Method::PUT,
+            "/api/workspace/layout",
+            json!({"revision": 1, "snapshot": snapshot}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
 
     assert_eq!(
         report_panel(&socket, json!({"worktree": root})).await,

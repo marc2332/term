@@ -8,8 +8,8 @@ use axum::Json;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use marcterm_protocol::{
-    AgentPanel, AgentTarget, LayoutDocument, MAX_CONTROL_MESSAGE, WorkspaceCommand,
-    WorkspaceLayout, WorkspacePanel,
+    AgentPanel, AgentTarget, LayoutDocument, MAX_CONTROL_MESSAGE, PanelFocus, TabId,
+    WorkspaceCommand, WorkspaceLayout, WorkspacePanel,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -31,8 +31,30 @@ pub(crate) fn routes() -> axum::Router<ServerState> {
         .layer(DefaultBodyLimit::max(1024 * 1024))
 }
 
+#[cfg(unix)]
+pub(crate) enum PanelOperation {
+    Focus,
+    Close,
+}
+
+pub(crate) enum PanelDestination {
+    Profile {
+        target: AgentTarget,
+        agent: AgentPanel,
+    },
+    #[cfg(unix)]
+    Split {
+        tab_id: TabId,
+        source: String,
+        target: String,
+        vertical: bool,
+    },
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct SharedLayout {
+    #[serde(skip)]
+    panel_focus: Option<PanelFocus>,
     revision: u64,
     snapshot: Option<Arc<Value>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -103,6 +125,7 @@ impl SharedLayout {
         LayoutDocument {
             revision: self.revision,
             snapshot: self.snapshot.as_deref().cloned(),
+            panel_focus: self.panel_focus.clone(),
         }
     }
 
@@ -262,26 +285,54 @@ impl SharedLayout {
         }
     }
 
-    pub(crate) async fn publish_agent(
+    pub(crate) async fn publish_panel(
         state: &ServerState,
-        target: &AgentTarget,
-        agent: AgentPanel,
+        destination: PanelDestination,
         cwd: PathBuf,
         session_id: &str,
     ) -> Result<LayoutDocument, ApiError> {
         let mut layout = state.layout.lock().await;
         state.ensure_running()?;
         let mut workspace = layout.workspace()?;
-        let panel_id = agent.panel_id;
-        workspace
-            .publish_agent(target, agent, cwd, session_id.to_owned())
-            .map_err(ApiError::bad_request)?;
-        workspace.validate().map_err(ApiError::bad_request)?;
         let mut candidate = layout.clone();
+        match destination {
+            PanelDestination::Profile { target, agent } => {
+                candidate
+                    .panel_keys
+                    .insert(session_id.to_owned(), agent.panel_id.to_string());
+                workspace
+                    .publish_agent(&target, agent, cwd, session_id.to_owned())
+                    .map_err(ApiError::bad_request)?;
+            }
+            #[cfg(unix)]
+            PanelDestination::Split {
+                tab_id,
+                source,
+                target,
+                vertical,
+            } => {
+                if workspace.terminal_location(&source).map(|(_, tab)| tab.id) != Some(tab_id) {
+                    return Err(ApiError::bad_request(
+                        "Source panel is no longer in this tab",
+                    ));
+                }
+                if !state.find_session(&source).await?.is_running() {
+                    return Err(ApiError::bad_request("Source terminal has exited"));
+                }
+                workspace
+                    .apply(WorkspaceCommand::SplitPanel {
+                        tab_id,
+                        target,
+                        session_id: session_id.to_owned(),
+                        cwd: Some(cwd),
+                        vertical,
+                    })
+                    .map_err(ApiError::bad_request)?;
+                candidate.request_focus(session_id);
+            }
+        }
+        workspace.validate().map_err(ApiError::bad_request)?;
         candidate.snapshot = Some(Self::encode_workspace(workspace)?);
-        candidate
-            .panel_keys
-            .insert(session_id.to_owned(), panel_id.to_string());
         Ok(layout.commit(state, candidate).await?.document())
     }
 
@@ -333,6 +384,58 @@ impl SharedLayout {
         Ok(())
     }
 
+    #[cfg(unix)]
+    fn request_focus(&mut self, session_id: &str) {
+        self.panel_focus = Some(PanelFocus {
+            revision: self.revision.saturating_add(1),
+            session_id: session_id.to_owned(),
+        });
+    }
+
+    #[cfg(unix)]
+    pub(crate) async fn target_panel(
+        state: &ServerState,
+        source: &str,
+        target: String,
+        operation: PanelOperation,
+    ) -> Result<(), ApiError> {
+        let mut layout = state.layout.lock().await;
+        state.ensure_running()?;
+        if !state.find_session(source).await?.is_running() {
+            return Err(ApiError::bad_request("Source terminal has exited"));
+        }
+        let workspace = layout.workspace()?;
+        let (_, tab) = workspace
+            .terminal_location(source)
+            .ok_or_else(|| ApiError::bad_request("Source panel is no longer open"))?;
+        let tab_id = tab.id;
+        if !workspace
+            .terminal_location(&target)
+            .is_some_and(|(_, tab)| tab.id == tab_id)
+        {
+            return Err(ApiError::bad_request("Panel is not in this tab"));
+        }
+
+        match operation {
+            PanelOperation::Focus => {
+                let mut candidate = layout.clone();
+                candidate.request_focus(&target);
+                layout.commit(state, candidate).await?;
+            }
+            PanelOperation::Close => {
+                if source == target {
+                    return Err(ApiError::bad_request("Cannot close the calling panel"));
+                }
+                let command = WorkspaceCommand::ClosePanel {
+                    tab_id,
+                    session_id: target,
+                };
+                Self::apply_command(state, layout, workspace, command).await?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn command(
         state: &ServerState,
         command: WorkspaceCommand,
@@ -349,7 +452,16 @@ impl SharedLayout {
     ) -> Result<Self, ApiError> {
         let layout = state.layout.lock().await;
         state.ensure_running()?;
-        let mut workspace = layout.workspace()?;
+        let workspace = layout.workspace()?;
+        Self::apply_command(state, layout, workspace, command).await
+    }
+
+    async fn apply_command(
+        state: &ServerState,
+        layout: MutexGuard<'_, Self>,
+        mut workspace: WorkspaceLayout,
+        command: WorkspaceCommand,
+    ) -> Result<Self, ApiError> {
         let previous = workspace.session_ids().into_iter().collect();
         workspace.apply(command).map_err(ApiError::bad_request)?;
         workspace.validate().map_err(ApiError::bad_request)?;

@@ -1,8 +1,3 @@
----
-name: marcterm-worktree
-description: "Move the active Marcterm bot panel when the user asks to work in a different Git worktree. Use for explicit worktree switches, continuing work on an existing branch checkout, or starting work in a newly requested worktree."
----
-
 # Move this bot panel to its worktree
 
 - If the user directs you to work in another checkout, resolve the exact checkout directory before starting work there. Use the user's path if given. For a branch name, find its checkout with `git worktree list --porcelain`. For a new worktree explicitly requested by the user, use the actual path returned by the creation command.

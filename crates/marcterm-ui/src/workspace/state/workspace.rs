@@ -186,6 +186,25 @@ impl AppState {
         }
 
         Self::apply_shared_layout(radio, client.station, &saved, projects)?;
+
+        // Only follow new focus requests in the visible tab, never on reconnect.
+        if let Some(focus) = response.document.panel_focus
+            && current.version.is_some_and(|previous| {
+                previous.connection == version.connection && previous.revision < focus.revision
+            })
+            && let Some(tab) = radio.write_silently().active_tab_mut()
+        {
+            let mut target = None;
+            tab.panels.visit_leaves(&mut |_, panel, handle| {
+                if backend.session_id(handle.id()).as_deref() == Some(focus.session_id.as_str()) {
+                    target = Some(panel);
+                }
+            });
+            if let Some(panel) = target {
+                tab.activate_panel(panel);
+            }
+        }
+
         let mut workspace = backend.workspace;
         if let Some(client) = workspace.write().as_mut() {
             client.version = Some(version);

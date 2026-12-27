@@ -17,7 +17,7 @@ use crate::api::ServerState;
 use crate::api::{ApiError, MAX_TERMINALS};
 use crate::sessions::{CreateSession, Session};
 use crate::storage::AtomicFile;
-use crate::workspace::SharedLayout;
+use crate::workspace::{PanelDestination, SharedLayout};
 
 #[derive(Default)]
 pub(crate) struct AgentStore {
@@ -116,7 +116,7 @@ impl AgentStore {
         Ok(draft)
     }
 
-    fn executable(value: &str) -> Result<String, ApiError> {
+    pub(crate) fn executable(value: &str) -> Result<String, ApiError> {
         let executable = Path::new(value);
         let candidates = if executable.is_absolute() {
             vec![executable.to_path_buf()]
@@ -278,8 +278,15 @@ impl ServerState {
         .map_err(ApiError::internal)??;
         let standalone = matches!(target, AgentTarget::Standalone);
         let result = self
-            .start_agent_terminal(&target, agent, &cwd, executable, profile.draft.args)
-            .await;
+            .start_panel_terminal(
+                PanelDestination::Profile { target, agent },
+                &cwd,
+                std::iter::once(executable)
+                    .chain(profile.draft.args)
+                    .collect(),
+            )
+            .await
+            .map(|(document, _)| document);
         if standalone && result.is_err() {
             let _ = tokio::fs::remove_dir(cwd).await;
         }
@@ -326,21 +333,18 @@ impl ServerState {
         }
     }
 
-    async fn start_agent_terminal(
+    pub(crate) async fn start_panel_terminal(
         &self,
-        target: &AgentTarget,
-        agent: AgentPanel,
+        destination: PanelDestination,
         cwd: &Path,
-        executable: String,
-        args: Vec<String>,
-    ) -> Result<LayoutDocument, ApiError> {
+        command: Vec<String>,
+    ) -> Result<(LayoutDocument, String), ApiError> {
         let request = CreateSession {
             shell: None,
             cwd: Some(cwd.to_owned()),
             rows: 24,
             columns: 80,
         };
-        let command = std::iter::once(executable).chain(args).collect();
         let allow_reports = self.resume.reports_enabled();
         #[cfg(unix)]
         let checkout = CheckoutSocket::open().await.ok();
@@ -365,13 +369,18 @@ impl ServerState {
             .lock()
             .await
             .insert(session.id.clone(), session.clone());
-        let key = agent.panel_id.to_string();
-        match SharedLayout::publish_agent(self, target, agent, cwd.to_owned(), &session.id).await {
+        let key = match &destination {
+            PanelDestination::Profile { agent, .. } => agent.panel_id.to_string(),
+            #[cfg(unix)]
+            PanelDestination::Split { .. } => session.id.clone(),
+        };
+        match SharedLayout::publish_panel(self, destination, cwd.to_owned(), &session.id).await {
             Ok(document) => {
                 #[cfg(unix)]
                 self.attach_agent_checkout(&session.id, checkout).await;
+                let id = session.id.clone();
                 self.watch_resume(session, key);
-                Ok(document)
+                Ok((document, id))
             }
             Err(error) => {
                 self.sessions.lock().await.remove(&session.id);

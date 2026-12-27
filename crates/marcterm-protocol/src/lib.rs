@@ -17,7 +17,7 @@ pub use workspace::{
 
 pub use control::{
     CONTROL_PROTOCOL, ControlCommand, ControlError, ControlEvent, LayoutDocument, MAX_ATTACHMENTS,
-    MAX_CONTROL_MESSAGE, MAX_INPUT_BYTES, MAX_WORKTREE_SUBSCRIPTIONS,
+    MAX_CONTROL_MESSAGE, MAX_INPUT_BYTES, MAX_WORKTREE_SUBSCRIPTIONS, PanelFocus,
 };
 mod event;
 
