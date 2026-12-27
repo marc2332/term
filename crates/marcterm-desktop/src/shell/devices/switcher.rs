@@ -8,10 +8,7 @@ use marcterm_ui::{AppTheme, remote::ClientContext};
 use crate::shell::devices::ClientNavigation;
 
 #[derive(PartialEq)]
-pub enum DevicePicker {
-    Standard,
-    Titlebar,
-}
+pub struct DevicePicker;
 
 impl DevicePicker {
     fn device_icon(connected: bool, accent: Color) -> SvgViewer {
@@ -43,8 +40,6 @@ impl Component for DevicePicker {
         });
         let select_theme = get_theme!(&None, SelectThemePreference, "select");
 
-        let titlebar = *self == Self::Titlebar;
-        let expanded = titlebar;
         let devices = {
             let model = context.read();
             let current = model.current();
@@ -100,7 +95,6 @@ impl Component for DevicePicker {
                                 Self::device_icon(connected, accent),
                                 profile.name,
                                 selected,
-                                expanded,
                             ))
                             .into_element()
                     },
@@ -108,9 +102,7 @@ impl Component for DevicePicker {
                 let separator = || {
                     rect()
                         .width(Size::fill_minimum())
-                        .maybe(titlebar, |el| {
-                            el.min_width(Size::px((trigger_width() - 16.).max(0.)))
-                        })
+                        .min_width(Size::px((trigger_width() - 16.).max(0.)))
                         .height(Size::px(1.))
                         .margin((5., 2.))
                         .background((61, 61, 68))
@@ -130,21 +122,10 @@ impl Component for DevicePicker {
                             SvgViewer::new(lucide::layout_grid()),
                             "Manage devices".into(),
                             false,
-                            expanded,
                         ))
                         .into_element(),
                 );
             };
-
-        if !titlebar {
-            let mut select = Select::new()
-                .width(Size::px(200.))
-                .padding((8., 18.))
-                .list_match_width(true)
-                .selected_item(selected_item);
-            items(select.children_mut());
-            return select.into_element();
-        }
 
         let progress = transition.read().value();
 
@@ -228,10 +209,9 @@ impl Component for DevicePicker {
     }
 }
 
-fn menu_row(icon: SvgViewer, title: String, selected: bool, titlebar: bool) -> Rect {
+fn menu_row(icon: SvgViewer, title: String, selected: bool) -> Rect {
     rect()
         .width(Size::fill())
-        .maybe(!titlebar, |el| el.height(Size::px(24.)))
         .horizontal()
         .content(Content::flex())
         .cross_align(Alignment::Center)

@@ -31,6 +31,13 @@ impl Server {
     }
 
     fn with_shell(shell: Option<String>) -> Self {
+        Self::with_router(shell, |application| application)
+    }
+
+    fn with_router(
+        shell: Option<String>,
+        configure: impl FnOnce(axum::Router) -> axum::Router,
+    ) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let (_, api_key) = ApiKeys::new(directory.path().to_path_buf())
             .create("UI test")
@@ -42,7 +49,7 @@ impl Server {
         let (endpoint, task) = runtime.block_on(async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let endpoint = format!("http://{}", listener.local_addr().unwrap());
-            let application = router(state.clone());
+            let application = configure(router(state.clone()));
             (
                 endpoint,
                 tokio::spawn(async move {
@@ -776,6 +783,55 @@ fn cancelled_device_dialog_discards_edits_and_errors() {
     assert!(!label_exists(&runner, "Enter the API key"));
     click_label(&mut runner, "Cancel");
     assert!(label_exists(&runner, "No saved devices yet."));
+}
+
+#[test]
+fn opening_a_device_shows_the_sidebar_before_its_layout_arrives() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use axum::extract::Request;
+    use axum::middleware::Next;
+    use tokio::sync::Semaphore;
+
+    let control_requested = Arc::new(AtomicBool::new(false));
+    let release_layout = Arc::new(Semaphore::new(0));
+    let server = Server::with_router(None, |application| {
+        let control_requested = control_requested.clone();
+        let release_layout = release_layout.clone();
+        application.layer(axum::middleware::from_fn(
+            move |request: Request, next: Next| {
+                let control_requested = control_requested.clone();
+                let release_layout = release_layout.clone();
+                async move {
+                    if request.uri().path() == "/api/control" {
+                        control_requested.store(true, Ordering::Release);
+                        let _permit = release_layout.acquire().await.unwrap();
+                    }
+                    next.run(request).await
+                }
+            },
+        ))
+    });
+    let _runtime_guard = server.runtime.enter();
+    let path = server.directory.path().join("loading-device.json");
+    block_on(DeviceProfile::save(
+        &path,
+        &[server.profile("Loading server")],
+    ))
+    .unwrap();
+    let secrets = Secrets::with_store(keyring_core::mock::Store::new().unwrap());
+    secrets.save(&server.id, &server.api_key).unwrap();
+    let mut runner = launch_with_secrets(path, 1100., secrets);
+
+    click_label(&mut runner, "Loading server");
+    wait_for(&mut runner, |runner| {
+        assert!(!label_exists(runner, "Open Project"));
+        control_requested.load(Ordering::Acquire)
+            && device_status_exists(runner, "Add project")
+            && device_status_exists(runner, "New tab")
+    });
+    release_layout.add_permits(1);
 }
 
 #[test]

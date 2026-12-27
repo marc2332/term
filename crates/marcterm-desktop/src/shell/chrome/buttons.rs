@@ -1,29 +1,22 @@
-use freya::material_design::RippleExt;
+use freya::icons::lucide;
 use freya::prelude::*;
 
-pub(in crate::shell) fn welcome_button(
-    icon: SvgViewer,
-    text: &'static str,
-    flat: bool,
-    enabled: bool,
+pub(in crate::shell) fn remove_button(
+    stroke: impl Into<Color>,
     on_press: impl FnMut(Event<PressEventData>) + 'static,
 ) -> impl IntoElement {
+    let stroke = stroke.into();
     Button::new()
-        .maybe(flat, |el| el.flat())
-        .enabled(enabled)
+        .flat()
+        .width(Size::px(22.))
+        .height(Size::px(22.))
+        .compact()
+        .rounded_full()
         .on_press(on_press)
-        .ripple()
-        .color((230, 230, 230))
         .child(
-            rect()
-                .horizontal()
-                .spacing(6.)
-                .cross_align(Alignment::Center)
-                .child(
-                    icon.width(Size::px(16.))
-                        .height(Size::px(16.))
-                        .stroke((220, 220, 220)),
-                )
-                .child(text),
+            SvgViewer::new(lucide::x())
+                .width(Size::px(14.))
+                .height(Size::px(14.))
+                .stroke(stroke),
         )
 }

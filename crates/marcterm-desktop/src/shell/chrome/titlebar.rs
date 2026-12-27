@@ -123,7 +123,7 @@ impl Component for Titlebar {
                         .on_pointer_down(on_pointer_down)
                         .on_capture_global_pointer_move(on_capture_global_pointer_move)
                         .on_capture_global_pointer_up(on_capture_global_pointer_up)
-                        .child(DevicePicker::Titlebar),
+                        .child(DevicePicker),
                 )
             })
     }

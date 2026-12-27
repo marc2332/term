@@ -61,8 +61,6 @@ pub struct AppState {
     pub worktree_filters: HashMap<ProjectId, String>,
     /// Collapsed tab groups per container, `None` is the loose section.
     pub collapsed_tab_groups: HashSet<(Option<ProjectId>, String)>,
-    /// Identifies this run in the sessions ring.
-    pub workspace_open: bool,
     pub backend: Option<Rc<WorkspaceBackend>>,
 }
 
@@ -81,7 +79,6 @@ impl AppState {
             exited_panels: HashSet::new(),
             worktree_filters: HashMap::new(),
             collapsed_tab_groups: HashSet::new(),
-            workspace_open: false,
             backend: None,
         }
     }
@@ -487,7 +484,6 @@ impl AppState {
             .ok_or(TerminalError::Closed)?;
         self.tabs.push(tab);
         self.active_tab = self.tabs.len() - 1;
-        self.workspace_open = true;
         Ok((tab_id, panel_id, handle))
     }
 
@@ -507,7 +503,6 @@ impl AppState {
 
     pub fn switch_to_tab(&mut self, tab_id: TabId) {
         if let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) {
-            self.workspace_open = true;
             self.active_tab = idx;
         }
     }
@@ -1068,7 +1063,6 @@ impl AppState {
                 })
                 .unwrap_or_else(|| state.active_tab.min(tabs.len().saturating_sub(1)));
             state.tabs = tabs;
-            state.workspace_open = true;
             state.projects.retain(|project| {
                 saved
                     .projects

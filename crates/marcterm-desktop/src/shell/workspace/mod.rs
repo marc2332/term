@@ -3,7 +3,6 @@ mod panel;
 mod shortcuts;
 mod tab_bar;
 mod tab_content;
-mod welcome;
 
 use freya::prelude::*;
 use freya::radio::*;
@@ -14,14 +13,12 @@ use marcterm_ui::state::{AppAction, AppChannel, AppState, AppStation, Axis, BotS
 use marcterm_ui::workspace::ServerWorkspace;
 
 use crate::shell::workspace::{
-    bot_profiles::BotEditorHost,
-    panel::AltHeld,
-    shortcuts::Shortcut,
-    tab_bar::TabBar,
+    bot_profiles::BotEditorHost, panel::AltHeld, shortcuts::Shortcut, tab_bar::TabBar,
     tab_content::ExpandedPanel,
-    welcome::{Welcome, remove_button},
 };
-use crate::shell::{PAGE_PADDING, chrome::Titlebar, routes::Route, settings_window::SettingsModal};
+use crate::shell::{
+    PAGE_PADDING, chrome::remove_button, routes::Route, settings_window::SettingsModal,
+};
 
 pub(super) use tab_content::{EmptyTab, TabContent};
 
@@ -133,10 +130,7 @@ impl Component for DesktopWorkspace {
             was_focused = focused;
         });
 
-        let (show_welcome, notice) = {
-            let state = radio.read();
-            (!state.workspace_open, state.notice.clone())
-        };
+        let notice = radio.read().notice.clone();
 
         let on_global_key_down = move |e: Event<KeyboardEventData>| match e.key {
             Key::Named(NamedKey::Alt) => alt_held.set_if_modified(true),
@@ -254,15 +248,7 @@ impl Component for DesktopWorkspace {
                     .width(Size::fill())
                     .height(Size::flex(1.))
                     .padding(PAGE_PADDING)
-                    .child(if show_welcome {
-                        rect()
-                            .expanded()
-                            .vertical()
-                            .content(Content::flex())
-                            .child(Titlebar::Standard)
-                            .child(Welcome)
-                            .into_element()
-                    } else if *sidebar_collapsed.read() {
+                    .child(if *sidebar_collapsed.read() {
                         rect()
                             .expanded()
                             .horizontal()
