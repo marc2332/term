@@ -22,6 +22,7 @@
 - **Android controls:** Tap Esc, Tab, Ctrl+C, and arrow keys. Fit remote terminals to your screen.
 - **Program resume:** Opt in to relaunching supported programs after a Linux server restart.
 - **Terminal fonts:** Customize font size and family. Maple Mono NF comes bundled.
+- **Inline images:** Display Sixel, iTerm2 OSC 1337 `File`, and direct Kitty graphics in terminal panes. Try `kitten icat --transfer-mode=stream image.png`.
 
 ## Configuration
 

@@ -3,6 +3,7 @@ members = [
   "crates/freya-android",
   "crates/freya-gestures",
   "crates/freya-page",
+  "crates/freya-terminal",
   "crates/marcterm-desktop",
   "crates/marcterm-android",
   "crates/marcterm-server",
@@ -56,3 +57,6 @@ gix = { version = "0.90", default-features = false, features = [
 ] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[patch.crates-io]
+freya-terminal = { path = "crates/freya-terminal" }

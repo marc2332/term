@@ -1769,6 +1769,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "font-types"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "39a654f404bbcbd48ea58c617c2993ee91d1cb63727a37bf2323a4edeed1b8c5"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "foreign-types"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2118,15 +2127,18 @@ dependencies = [
 [[package]]
 name = "freya-terminal"
 version = "0.6.0-alpha.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98cd22da58742aa288ecf3e8b93f4dd9ba8c06f932bafc5e2682092de01724ca"
 dependencies = [
+ "freya",
  "freya-core",
  "freya-engine",
+ "freya-testing",
  "futures-channel",
  "futures-lite",
+ "image",
  "keyboard-types",
  "linkify",
+ "portable-pty",
+ "rio-graphics",
  "rio-vt",
  "rustc-hash",
  "thiserror 2.0.20",
@@ -5725,6 +5737,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "read-fonts"
+version = "0.35.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6717cf23b488adf64b9d711329542ba34de147df262370221940dfabc2c91358"
+dependencies = [
+ "bytemuck",
+ "font-types",
+]
+
+[[package]]
 name = "reborrow"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5933,11 +5955,14 @@ dependencies = [
 
 [[package]]
 name = "rio-graphics"
-version = "0.5.31"
+version = "0.5.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "401446a88afb5b8c2200fe0ed4e17a291977a4606e6fce0658c1cab25b409cbd"
+checksum = "736eb317aa3bdb7256f58b1ad18f971a831d6de928854a9aee6e13c6792bcf19"
 dependencies = [
+ "image",
+ "parking_lot",
  "rustc-hash",
+ "skrifa",
  "tracing",
  "web-time",
 ]
@@ -5958,6 +5983,7 @@ dependencies = [
  "bitflags 2.13.1",
  "cursor-icon",
  "flate2",
+ "image",
  "libc",
  "memchr",
  "parking_lot",
@@ -6451,6 +6477,16 @@ name = "siphasher"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
+
+[[package]]
+name = "skrifa"
+version = "0.37.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c31071dedf532758ecf3fed987cdb4bd9509f900e026ab684b4ecb81ea49841"
+dependencies = [
+ "bytemuck",
+ "read-fonts",
+]
 
 [[package]]
 name = "slab"
