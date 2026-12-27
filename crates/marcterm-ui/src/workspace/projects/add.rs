@@ -64,7 +64,7 @@ impl Component for AddProjectModal {
                             .spacing(12.)
                             .child(
                                 label()
-                                    .text("Path to a git repository (any of its worktrees works).")
+                                    .text("Path to a git repository.")
                                     .body()
                                     .color((150, 150, 150)),
                             )
