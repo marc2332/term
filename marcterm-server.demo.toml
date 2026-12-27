@@ -1,0 +1,18 @@
+# Copy this file to ~/.config/marcterm-server.toml.
+
+listen = "127.0.0.1:8787"
+
+# Default shell for remote terminals, independent of the client's local shell.
+shell = "bash"
+
+# data_dir = "/path/to/server-state"
+
+# Opt-in program resume rules for the Linux PTY server.
+# [resume.trust.pi]
+# command = ["pi", "--session", "{uuid}"]
+# owner_executable = "/absolute/path/to/node" # For npm-installed Pi
+# program_path = "/absolute/path/to/pi" # When Pi is only on the interactive shell's PATH
+
+# [resume.detect.gitui]
+# match = ["gitui"]
+# directories = ["~/Projects"]

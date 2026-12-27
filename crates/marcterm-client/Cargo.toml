@@ -1,0 +1,25 @@
+[package]
+name = "marcterm-client"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+marcterm-protocol.workspace = true
+serde.workspace = true
+marcterm-projects.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+url = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["macros", "rt", "net", "sync", "time"] }
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
+async-channel = "2"
+
+[dev-dependencies]
+tempfile = "3"
+marcterm-server = { path = "../marcterm-server" }
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
