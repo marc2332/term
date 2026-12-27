@@ -10,7 +10,7 @@ use marcterm_projects::ProjectInfo;
 use marcterm_protocol::{WorkspaceCommand, WorkspaceLayout};
 
 use crate::state::{
-    AppAction, AppChannel, AppState, AppStation, ProjectId, TabId, TabRegistration,
+    AppAction, AppChannel, AppRadio, AppState, AppStation, ProjectId, TabId, TabRegistration,
 };
 use crate::workspace::WorkspaceBackend;
 
@@ -126,6 +126,19 @@ impl AppState {
                     .collect(),
             );
         }
+    }
+
+    pub(crate) async fn execute_workspace_commands(
+        radio: &mut AppRadio,
+        backend: &WorkspaceBackend,
+        commands: impl IntoIterator<Item = WorkspaceCommand>,
+    ) -> Result<(), String> {
+        let control = backend.connection.control().await;
+        for command in commands {
+            let response = control.send_workspace_command(command).await?;
+            Self::apply_workspace_response(radio, backend, response).await?;
+        }
+        Ok(())
     }
 
     /// Loads missing project metadata and applies a confirmed server workspace response.

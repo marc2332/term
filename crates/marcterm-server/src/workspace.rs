@@ -13,6 +13,7 @@ use marcterm_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use tokio::sync::MutexGuard;
 
 use crate::api::{ApiError, ServerState};
 use crate::storage::AtomicFile;
@@ -346,27 +347,53 @@ impl SharedLayout {
         state: &ServerState,
         command: WorkspaceCommand,
     ) -> Result<Self, ApiError> {
-        let mut layout = state.layout.lock().await;
+        let layout = state.layout.lock().await;
         state.ensure_running()?;
         let mut workspace = layout.workspace()?;
-        let previous: HashSet<_> = workspace.session_ids().into_iter().collect();
+        let previous = workspace.session_ids().into_iter().collect();
         workspace.apply(command).map_err(ApiError::bad_request)?;
         workspace.validate().map_err(ApiError::bad_request)?;
-        let current: HashSet<_> = workspace.session_ids().into_iter().collect();
+        let current = workspace.session_ids().into_iter().collect();
+        Self::validate_added_sessions(
+            state,
+            &previous,
+            &current,
+            "Terminal session does not exist",
+        )
+        .await?;
+
+        let snapshot = Self::encode_workspace(workspace)?;
+        Self::commit_workspace_update(state, layout, snapshot, &previous, &current).await
+    }
+
+    async fn validate_added_sessions(
+        state: &ServerState,
+        previous: &HashSet<String>,
+        current: &HashSet<String>,
+        message: &str,
+    ) -> Result<(), ApiError> {
+        let sessions = state.sessions.lock().await;
+        if current
+            .difference(previous)
+            .any(|id| !sessions.contains_key(id))
         {
-            let sessions = state.sessions.lock().await;
-            if current
-                .difference(&previous)
-                .any(|id| !sessions.contains_key(id))
-            {
-                return Err(ApiError::bad_request("Terminal session does not exist"));
-            }
+            return Err(ApiError::bad_request(message));
         }
+        Ok(())
+    }
+
+    async fn commit_workspace_update(
+        state: &ServerState,
+        mut layout: MutexGuard<'_, Self>,
+        snapshot: Arc<Value>,
+        previous: &HashSet<String>,
+        current: &HashSet<String>,
+    ) -> Result<Self, ApiError> {
         let mut candidate = layout.clone();
-        candidate.snapshot = Some(Self::encode_workspace(workspace)?);
+        candidate.snapshot = Some(snapshot);
         let removed: Vec<_> = previous
-            .difference(&current)
-            .map(|id| (id.clone(), candidate.panel_key(id)))
+            .difference(current)
+            .map(|id| (id, candidate.panel_key(id)))
             .collect();
         for (id, _) in &removed {
             candidate.prune(id);
@@ -375,7 +402,7 @@ impl SharedLayout {
         drop(layout);
 
         for (id, key) in removed {
-            state.close_panel_terminal(&id, &key).await?;
+            state.close_panel_terminal(id, &key).await?;
         }
         Ok(document)
     }
@@ -425,7 +452,8 @@ impl SharedLayout {
             return Err(ApiError::bad_request("Invalid workspace layout"));
         }
         Self::validate_size(&snapshot)?;
-        let mut layout = state.layout.lock().await;
+
+        let layout = state.layout.lock().await;
         state.ensure_running()?;
         if layout.revision != revision {
             return Ok((false, layout.clone()));
@@ -434,33 +462,19 @@ impl SharedLayout {
         let workspace: WorkspaceLayout =
             serde_json::from_value(snapshot.clone()).map_err(ApiError::bad_request)?;
         workspace.validate().map_err(ApiError::bad_request)?;
-        let previous: HashSet<_> = layout.workspace()?.session_ids().into_iter().collect();
-        let current: HashSet<_> = workspace.session_ids().into_iter().collect();
-        {
-            let sessions = state.sessions.lock().await;
-            if current
-                .difference(&previous)
-                .any(|id| !sessions.contains_key(id))
-            {
-                return Err(ApiError::bad_request(
-                    "Terminal does not belong to this session",
-                ));
-            }
-        }
-        let mut candidate = layout.clone();
-        candidate.snapshot = Some(Arc::new(snapshot));
-        let removed: Vec<_> = previous
-            .difference(&current)
-            .map(|id| (id.clone(), candidate.panel_key(id)))
-            .collect();
-        for (id, _) in &removed {
-            candidate.prune(id);
-        }
-        let document = layout.commit(state, candidate).await?;
-        drop(layout);
-        for (id, key) in removed {
-            state.close_panel_terminal(&id, &key).await?;
-        }
+        let previous = layout.workspace()?.session_ids().into_iter().collect();
+        let current = workspace.session_ids().into_iter().collect();
+        Self::validate_added_sessions(
+            state,
+            &previous,
+            &current,
+            "Terminal does not belong to this session",
+        )
+        .await?;
+
+        let document =
+            Self::commit_workspace_update(state, layout, Arc::new(snapshot), &previous, &current)
+                .await?;
         Ok((true, document))
     }
 }

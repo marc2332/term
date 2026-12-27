@@ -168,18 +168,16 @@ impl DataAsyncReducer for AppState {
         let Some(client) = *backend.workspace.peek() else {
             return ChannelSelection::Silence;
         };
-        let control = backend.connection.control().await;
 
         let result = async {
             let open_terminal = matches!(action, AppAction::OpenProject { .. });
             match action {
                 AppAction::OpenProject { path } | AppAction::AddProject { path } => {
                     let info = backend.connection.detect_project(&path).await?;
-                    let root = info.root.clone();
-                    let response = control
-                        .send_workspace_command(WorkspaceCommand::OpenProject { root })
-                        .await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
+                    let command = WorkspaceCommand::OpenProject {
+                        root: info.root.clone(),
+                    };
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                     RecentProject::touch(&info.root);
                     if !open_terminal {
                         return Ok(ChannelSelection::Select(AppChannel::Tabs));
@@ -212,18 +210,14 @@ impl DataAsyncReducer for AppState {
                             ),
                         }
                     }
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::CloseProject { project_id } => {
                     let root = radio
                         .read()
                         .project_root(Some(project_id))
                         .ok_or("Project is no longer open")?;
-                    let response = control
-                        .send_workspace_command(WorkspaceCommand::CloseProject { root })
-                        .await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    let command = WorkspaceCommand::CloseProject { root };
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::MoveProject { from, to } => {
                     let (root, before) = {
@@ -237,19 +231,14 @@ impl DataAsyncReducer for AppState {
                                 .ok_or("Target project is no longer open")?,
                         )
                     };
-                    let response = control
-                        .send_workspace_command(WorkspaceCommand::MoveProject { root, before })
-                        .await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    let command = WorkspaceCommand::MoveProject { root, before };
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::OpenTab => {
                     Self::create_context_tab(client.station);
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::OpenPlainTab { project } => {
                     Self::create_plain_tab(client.station, project);
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::OpenWorktree { project, path } => {
                     let existing = radio
@@ -260,23 +249,17 @@ impl DataAsyncReducer for AppState {
                         Some(tab_id) => radio.write_silently().switch_to_tab(tab_id),
                         None => Self::create_tab(client.station, Some(project), Some(path), None),
                     }
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::ToggleWorktreeFiltering { project } => {
                     radio.write().toggle_filtering(project);
                     Self::refresh_branches(client.station, project);
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::RefreshWorktrees { project } => {
                     Self::load_worktrees(client.station, project).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::RegisterTab { project, tab } => {
-                    let response = control
-                        .send_workspace_command(WorkspaceCommand::OpenTab { project, tab })
-                        .await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    let command = WorkspaceCommand::OpenTab { project, tab };
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::CloseTab { tab_id } => {
                     let pending = radio
@@ -298,27 +281,17 @@ impl DataAsyncReducer for AppState {
                         }
                         radio.write_silently().close_tab_by_id(tab_id);
                     }
-                    let response = control
-                        .send_workspace_command(WorkspaceCommand::CloseTab { tab_id })
-                        .await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    let command = WorkspaceCommand::CloseTab { tab_id };
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::RenameTab { tab_id, name } => {
                     let title = (!name.is_empty()).then_some(name);
-                    let response = control
-                        .send_workspace_command(WorkspaceCommand::RenameTab { tab_id, title })
-                        .await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    let command = WorkspaceCommand::RenameTab { tab_id, title };
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::MoveTab { from, to } => {
                     let commands = radio.read().move_tab_commands(from, to);
-                    for command in commands {
-                        let response = control.send_workspace_command(command).await?;
-                        Self::apply_workspace_response(radio, &backend, response).await?;
-                    }
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    Self::execute_workspace_commands(radio, &backend, commands).await?;
                 }
                 AppAction::ReparentTab { tab_id, project } => {
                     let command = {
@@ -333,16 +306,11 @@ impl DataAsyncReducer for AppState {
                             before: None,
                         }
                     };
-                    let response = control.send_workspace_command(command).await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::SetTabGroup { tab_id, group } => {
-                    let response = control
-                        .send_workspace_command(WorkspaceCommand::SetTabGroup { tab_id, group })
-                        .await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    let command = WorkspaceCommand::SetTabGroup { tab_id, group };
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::CreateTabGroup { tab_id } => {
                     let command = {
@@ -359,9 +327,7 @@ impl DataAsyncReducer for AppState {
                             group: Some(name),
                         }
                     };
-                    let response = control.send_workspace_command(command).await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::RenameTabGroup {
                     project,
@@ -382,9 +348,7 @@ impl DataAsyncReducer for AppState {
                             new_name,
                         }
                     };
-                    let response = control.send_workspace_command(command).await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::AppendTabToGroup {
                     tab_id,
@@ -394,11 +358,7 @@ impl DataAsyncReducer for AppState {
                     let commands = radio
                         .read()
                         .append_tab_to_group_commands(tab_id, project, &name);
-                    for command in commands {
-                        let response = control.send_workspace_command(command).await?;
-                        Self::apply_workspace_response(radio, &backend, response).await?;
-                    }
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    Self::execute_workspace_commands(radio, &backend, commands).await?;
                 }
                 AppAction::MoveTabGroup {
                     project,
@@ -406,15 +366,10 @@ impl DataAsyncReducer for AppState {
                     target,
                 } => {
                     let commands = radio.read().move_tab_group_commands(project, &name, target);
-                    for command in commands {
-                        let response = control.send_workspace_command(command).await?;
-                        Self::apply_workspace_response(radio, &backend, response).await?;
-                    }
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    Self::execute_workspace_commands(radio, &backend, commands).await?;
                 }
                 AppAction::SplitPanel(axis) => {
                     Self::split_active_panel(client.station, axis);
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::RegisterSplit {
                     terminal_id,
@@ -424,7 +379,10 @@ impl DataAsyncReducer for AppState {
                     cwd,
                     vertical,
                 } => {
-                    let response = control
+                    let response = backend
+                        .connection
+                        .control()
+                        .await
                         .send_workspace_command(WorkspaceCommand::SplitPanel {
                             tab_id,
                             target,
@@ -436,7 +394,6 @@ impl DataAsyncReducer for AppState {
                     let mut pending = backend.pending_splits;
                     pending.write().remove(&terminal_id);
                     Self::apply_workspace_response(radio, &backend, response?).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::ClosePanel { tab_id, panel } => {
                     let command = {
@@ -453,9 +410,7 @@ impl DataAsyncReducer for AppState {
                                 .ok_or("Panel is not ready")?,
                         }
                     };
-                    let response = control.send_workspace_command(command).await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::SwapPanels {
                     tab_id,
@@ -481,9 +436,7 @@ impl DataAsyncReducer for AppState {
                             second,
                         }
                     };
-                    let response = control.send_workspace_command(command).await?;
-                    Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    Self::execute_workspace_commands(radio, &backend, [command]).await?;
                 }
                 AppAction::ArchiveWorktrees { project, criteria } => {
                     let paths = radio
@@ -493,7 +446,6 @@ impl DataAsyncReducer for AppState {
                         .map(|(_, path)| path)
                         .collect();
                     Self::remove_worktrees(radio, project, paths, false).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::RemoveWorktrees {
                     project,
@@ -501,11 +453,9 @@ impl DataAsyncReducer for AppState {
                     force,
                 } => {
                     Self::remove_worktrees(radio, project, paths, force).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::CreateWorktree { project, branch } => {
                     Self::create_worktree(radio, project, &branch).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::SleepOldWorktrees { project } => {
                     let commands: Vec<_> = {
@@ -521,15 +471,10 @@ impl DataAsyncReducer for AppState {
                             .map(|tab| WorkspaceCommand::CloseTab { tab_id: tab.id })
                             .collect()
                     };
-                    for command in commands {
-                        let response = control.send_workspace_command(command).await?;
-                        Self::apply_workspace_response(radio, &backend, response).await?;
-                    }
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
+                    Self::execute_workspace_commands(radio, &backend, commands).await?;
                 }
                 AppAction::CreateWorktreeGroup { project, name } => {
                     radio.write_silently().create_worktree_group(project, &name);
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::AddWorktreeToGroup {
                     project,
@@ -539,13 +484,11 @@ impl DataAsyncReducer for AppState {
                     radio
                         .write_silently()
                         .add_worktree_to_group(project, &group, &name);
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::RemoveWorktreeFromGroup { project, name } => {
                     radio
                         .write_silently()
                         .remove_worktree_from_group(project, &name);
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::RenameWorktreeGroup {
                     project,
@@ -555,13 +498,11 @@ impl DataAsyncReducer for AppState {
                     radio
                         .write_silently()
                         .rename_worktree_group(project, &name, new_name);
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::DissolveWorktreeGroup { project, name } => {
                     radio
                         .write_silently()
                         .dissolve_worktree_group(project, &name);
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::MoveWorktreeGroupBefore {
                     project,
@@ -571,13 +512,12 @@ impl DataAsyncReducer for AppState {
                     radio
                         .write_silently()
                         .move_worktree_group_before(project, &name, &target);
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
                 AppAction::WorkspaceUpdated(response) => {
                     Self::apply_workspace_response(radio, &backend, response).await?;
-                    Ok(ChannelSelection::Select(AppChannel::Tabs))
                 }
             }
+            Ok(ChannelSelection::Select(AppChannel::Tabs))
         }
         .await;
 

@@ -39,13 +39,9 @@ impl AppState {
             return Ok(());
         }
 
-        let control = backend.connection.control().await;
         for path in &paths {
             let commands = radio.read().close_worktree_commands(path);
-            for command in commands {
-                let response = control.send_workspace_command(command).await?;
-                Self::apply_workspace_response(radio, &backend, response).await?;
-            }
+            Self::execute_workspace_commands(radio, &backend, commands).await?;
         }
 
         let result = backend
