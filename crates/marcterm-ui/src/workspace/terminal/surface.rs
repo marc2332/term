@@ -18,7 +18,7 @@ pub struct TerminalSurface {
     pub background: Color,
     pub allow_focus: bool,
     pub pointer_enabled: bool,
-    pub wheel_zoom_modifier: Option<State<bool>>,
+    pub ctrl_wheel_zoom: bool,
     pub show_scrollbar: bool,
     pub preserved_grid: Option<(u16, u16)>,
     pub shell_exited: bool,
@@ -35,7 +35,7 @@ impl ComponentOwned for TerminalSurface {
             background,
             allow_focus,
             pointer_enabled,
-            wheel_zoom_modifier,
+            ctrl_wheel_zoom,
             show_scrollbar,
             preserved_grid,
             shell_exited,
@@ -44,6 +44,7 @@ impl ComponentOwned for TerminalSurface {
         let mut cell_size = use_state(Size2D::zero);
         let mut terminal_area = use_state(Area::zero);
         let mut click_origin = use_state(|| None::<(usize, usize)>);
+        let modifiers = use_hook(|| Platform::get().current_window().modifiers);
 
         // Global cursor point to terminal cell, clamped to the terminal area.
         let to_cell = move |global: CursorPoint| -> Option<(f32, f32)> {
@@ -147,7 +148,8 @@ impl ComponentOwned for TerminalSurface {
                 if !pointer_enabled {
                     return;
                 }
-                if wheel_zoom_modifier.is_some_and(|modifier| *modifier.peek())
+                if ctrl_wheel_zoom
+                    && modifiers.peek().contains(Modifiers::CONTROL)
                     && event.delta_y.is_finite()
                     && event.delta_y != 0.
                     && event.source != WheelSource::Momentum

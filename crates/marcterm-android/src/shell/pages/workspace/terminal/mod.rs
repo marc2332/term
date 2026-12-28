@@ -83,7 +83,7 @@ impl Component for TerminalPage {
                                 .flat()
                                 .rounded_full()
                                 .padding(10.)
-                                .focusable(false)
+                                .a11y_focusable(false)
                                 .on_press(on_back)
                                 .ripple()
                                 .child(
@@ -134,7 +134,7 @@ impl Component for TerminalPage {
                                                 .flat()
                                                 .width(Size::px(112.))
                                                 .height(Size::px(42.))
-                                                .focusable(false)
+                                                .a11y_focusable(false)
                                                 .maybe(panel == tab.active_panel, |el| {
                                                     el.background(selected)
                                                 })
@@ -172,7 +172,7 @@ impl Component for TerminalPage {
                             Button::new()
                                 .flat()
                                 .height(Size::px(42.))
-                                .focusable(false)
+                                .a11y_focusable(false)
                                 .on_press(on_press)
                                 .ripple()
                                 .child(action_content(lucide::plus(), "Split")),

@@ -116,15 +116,6 @@ impl ComponentOwned for Panel {
 
         let on_secondary_down = move |_| ContextMenu::open_from_down(menu());
 
-        let on_key_up = {
-            let handle = handle.clone();
-            move |event: Event<KeyboardEventData>| {
-                if event.key == Key::Named(NamedKey::Shift) {
-                    handle.shift_pressed(false);
-                }
-            }
-        };
-
         let on_key_down = {
             let handle = handle.clone();
             move |event: Event<KeyboardEventData>| match &event.key {
@@ -178,7 +169,6 @@ impl ComponentOwned for Panel {
                 .a11y_auto_focus(allow_focus)
                 .on_press(on_press)
                 .on_secondary_down(on_secondary_down)
-                .on_key_up(on_key_up)
                 .on_key_down(on_key_down)
                 .maybe_child(
                     backend
@@ -210,7 +200,7 @@ impl ComponentOwned for Panel {
                     background,
                     allow_focus,
                     pointer_enabled: true,
-                    wheel_zoom_modifier: None,
+                    ctrl_wheel_zoom: false,
                     show_scrollbar: false,
                     preserved_grid,
                     shell_exited,

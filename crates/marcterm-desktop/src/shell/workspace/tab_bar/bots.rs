@@ -322,7 +322,7 @@ impl Component for BotRow {
                 with_sidebar_menu(
                     section_button()
                         .height(Size::px(height))
-                        .focusable(false)
+                        .a11y_focusable(false)
                         .child(WorktreeItem::content(row)),
                     open_menu,
                 )

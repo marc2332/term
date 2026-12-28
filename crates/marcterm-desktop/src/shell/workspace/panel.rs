@@ -3,10 +3,10 @@ use freya::radio::*;
 use freya::{prelude::*, terminal::*};
 
 use crate::shell::chrome::menu::{menu_item, menu_separator};
+use crate::shell::workspace::WorkspaceViewport;
 use crate::shell::workspace::shortcuts::{self, Shortcut};
 use crate::shell::workspace::tab_bar::drag_preview;
 use crate::shell::workspace::tab_content::ExpandedPanel;
-use crate::shell::workspace::{CtrlHeld, WorkspaceViewport};
 use marcterm_ui::state::{AppAction, AppChannel, AppState, Axis, PanelNode, TabId};
 use marcterm_ui::workspace::RemotePhase;
 use marcterm_ui::{TerminalStatus, TerminalSurface};
@@ -18,16 +18,6 @@ pub struct Panel {
     pub handle: TerminalHandle,
     pub font_size: f32,
     pub font_family: Option<String>,
-}
-
-/// Whether Alt is held, enabling panel dragging. Provided by the app root.
-#[derive(Clone, Copy, PartialEq)]
-pub struct AltHeld(pub State<bool>);
-
-impl AltHeld {
-    pub fn get() -> Option<Self> {
-        try_consume_context()
-    }
 }
 
 /// Payload for alt-dragging a panel onto another to swap them.
@@ -49,8 +39,7 @@ impl ComponentOwned for Panel {
         let expansion = use_hook(ExpandedPanel::get);
         let mut drop_hover = use_state(|| false);
         let drags = use_drag::<PanelDrag>();
-        let alt_held = use_hook(AltHeld::get);
-        let ctrl_held = use_hook(CtrlHeld::get);
+        let modifiers = use_hook(|| Platform::get().current_window().modifiers);
         let settings_open = use_hook(WorkspaceViewport::get).settings_open;
         let theme = use_theme();
         TerminalSurface::use_track_focus(handle.clone(), panel_id);
@@ -215,15 +204,6 @@ impl ComponentOwned for Panel {
             move |_: Event<PressEventData>| open_menu.call(true)
         };
 
-        let on_key_up = {
-            let handle = handle.clone();
-            move |e: Event<KeyboardEventData>| {
-                if e.key == Key::Named(NamedKey::Shift) {
-                    handle.shift_pressed(false);
-                }
-            }
-        };
-
         let on_key_down = {
             let handle = handle.clone();
             move |e: Event<KeyboardEventData>| {
@@ -272,7 +252,7 @@ impl ComponentOwned for Panel {
 
         let on_drag_over = move |over: bool| drop_hover.set_if_modified(over);
 
-        let alt_held = alt_held.is_some_and(|alt| *alt.0.read());
+        let alt_held = modifiers.read().contains(Modifiers::ALT);
         let drag_active = alt_held || drags.peek().is_some();
         let drop_hovered = *drop_hover.read();
         let background_color: Color = if drop_hovered {
@@ -317,7 +297,6 @@ impl ComponentOwned for Panel {
             .a11y_auto_focus(is_active)
             .on_press(on_press)
             .on_secondary_down(on_secondary_down)
-            .on_key_up(on_key_up)
             .on_key_down(on_key_down)
             .maybe_child(
                 backend
@@ -352,7 +331,7 @@ impl ComponentOwned for Panel {
                 background: background_color,
                 allow_focus: true,
                 pointer_enabled: !drag_active,
-                wheel_zoom_modifier: Some(ctrl_held.0),
+                ctrl_wheel_zoom: true,
                 show_scrollbar: true,
                 preserved_grid: preserved.then_some(remote_grid),
                 shell_exited: shell_exited && !matches!(remote_phase, Some(RemotePhase::Failed(_))),

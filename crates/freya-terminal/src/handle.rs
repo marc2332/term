@@ -117,7 +117,6 @@ pub(crate) struct TerminalCleaner {
 pub(crate) struct TerminalInner {
     pub(crate) last_write_time: Instant,
     pub(crate) pressed_button: Option<TerminalMouseButton>,
-    pub(crate) modifiers: Modifiers,
 }
 
 impl Drop for TerminalCleaner {
@@ -218,7 +217,6 @@ impl TerminalHandle {
         let inner = Rc::new(RefCell::new(TerminalInner {
             last_write_time: Instant::now(),
             pressed_button: None,
-            modifiers: Modifiers::empty(),
         }));
 
         let window = Platform::get().current_window();
@@ -406,10 +404,6 @@ impl TerminalHandle {
                 }
             }
             Key::Character(ch) => ch.as_bytes().to_vec(),
-            Key::Named(NamedKey::Shift) => {
-                self.shift_pressed(true);
-                return Ok(true);
-            }
             _ => return Ok(false),
         };
 
@@ -563,7 +557,7 @@ impl TerminalHandle {
     }
 
     fn is_shift_held(&self) -> bool {
-        self.inner.borrow().modifiers.contains(Modifiers::SHIFT)
+        self.window.modifiers.peek().contains(Modifiers::SHIFT)
     }
 
     /// Handle a mouse move/drag. `row` and `col` are fractional cell units.
@@ -680,16 +674,6 @@ impl TerminalHandle {
     /// Unique identifier for this terminal instance.
     pub fn id(&self) -> TerminalId {
         self.id
-    }
-
-    /// Track whether shift is currently pressed.
-    pub fn shift_pressed(&self, pressed: bool) {
-        let mods = &mut self.inner.borrow_mut().modifiers;
-        if pressed {
-            mods.insert(Modifiers::SHIFT);
-        } else {
-            mods.remove(Modifiers::SHIFT);
-        }
     }
 
     /// Start a new selection of `selection_type`. See [`Self::mouse_move`] for the fractional coordinates.

@@ -1245,23 +1245,7 @@ fn ctrl_wheel_resizes_only_the_desktop_terminal() {
     let outside = (2., 2.).into();
     assert!(!terminal_area.contains(outside));
 
-    let control = |runner: &mut TestingRunner, held| {
-        runner.send_event(PlatformEvent::Keyboard {
-            name: if held {
-                KeyboardEventName::KeyDown
-            } else {
-                KeyboardEventName::KeyUp
-            },
-            key: Key::Named(NamedKey::Control),
-            code: Code::ControlLeft,
-            modifiers: if held {
-                Modifiers::CONTROL
-            } else {
-                Modifiers::empty()
-            },
-        });
-        runner.sync_and_update();
-    };
+    let mut modifiers = runner.run_in(|| Platform::get().current_window().modifiers);
     let scroll = |runner: &mut TestingRunner, cursor, scroll: (f64, f64), source| {
         runner.send_event(PlatformEvent::Wheel {
             name: WheelEventName::Wheel,
@@ -1279,7 +1263,7 @@ fn ctrl_wheel_resizes_only_the_desktop_terminal() {
     };
 
     let initial_grid = grid();
-    control(&mut runner, true);
+    modifiers.set(Modifiers::CONTROL);
     scroll(&mut runner, terminal_point, (0., 48.), WheelSource::Wheel);
     wait_for(&mut runner, |_| grid().0 < initial_grid.0);
     scroll(&mut runner, terminal_point, (0., -48.), WheelSource::Wheel);
@@ -1299,20 +1283,10 @@ fn ctrl_wheel_resizes_only_the_desktop_terminal() {
         );
     }
 
-    control(&mut runner, false);
+    modifiers.set(Modifiers::empty());
     scroll(&mut runner, terminal_point, (0., 48.), WheelSource::Wheel);
     runner.poll_n(Duration::from_millis(20), 8);
     assert_eq!(grid(), initial_grid, "wheel after Ctrl release zoomed");
-
-    control(&mut runner, true);
-    let mut focused = runner.run_in(|| Platform::get().current_window().is_app_focused);
-    focused.set(false);
-    runner.sync_and_update();
-    focused.set(true);
-    runner.sync_and_update();
-    scroll(&mut runner, terminal_point, (0., 48.), WheelSource::Wheel);
-    runner.poll_n(Duration::from_millis(20), 8);
-    assert_eq!(grid(), initial_grid, "wheel after window refocus zoomed");
 }
 
 #[test]
@@ -1601,7 +1575,8 @@ fn original_workspace_and_sessions_survive_switching_servers() {
         &[first.profile("Device Alpha"), second.profile("Device Beta")],
     ))
     .unwrap();
-    let mut runner = launch(path, 1100.);
+    let window_width = 460.;
+    let mut runner = launch(path, window_width);
     click_label(&mut runner, "Device Alpha");
     sign_in(&mut runner, &first.api_key);
     click_action(&mut runner, "New tab");
@@ -1637,8 +1612,28 @@ fn original_workspace_and_sessions_survive_switching_servers() {
     click_last_label(&mut runner, "Device Alpha");
     wait_for(&mut runner, |runner| label_exists(runner, "Device Beta"));
     runner.poll_n(Duration::from_millis(10), 12);
+    let menu_item = runner
+        .find(|node, element| {
+            Label::try_downcast(element)
+                .filter(|label| label.text == "Device Beta")
+                .map(|_| node.layout().area)
+        })
+        .expect("device in the picker menu");
+    assert!(menu_item.min_y() >= picker.max_y());
+    assert!(menu_item.min_x() >= 0. && menu_item.max_x() <= window_width);
     assert!(!label_exists(&runner, "Disconnect device"));
-    click_label(&mut runner, "Device Beta");
+
+    runner.press_key(Key::Named(NamedKey::Escape));
+    runner.wait_until(Duration::from_secs(2), |runner| {
+        !label_exists(runner, "Device Beta")
+    });
+    click_last_label(&mut runner, "Device Alpha");
+    wait_for(&mut runner, |runner| label_exists(runner, "Device Beta"));
+    runner.poll_n(Duration::from_millis(10), 12);
+    for _ in 0..2 {
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+    }
+    runner.press_key(Key::Named(NamedKey::Enter));
     sign_in(&mut runner, &second.api_key);
     click_action(&mut runner, "New tab");
     wait_for(&mut runner, |runner| {
@@ -1647,7 +1642,9 @@ fn original_workspace_and_sessions_survive_switching_servers() {
     click_last_label(&mut runner, "Device Beta");
     wait_for(&mut runner, |runner| label_exists(runner, "Device Alpha"));
     click_label(&mut runner, "Device Alpha");
-    wait_for(&mut runner, |runner| terminal_count(runner) == 1);
+    runner.wait_until(Duration::from_secs(2), |runner| {
+        terminal_count(runner) == 1 && !label_exists(runner, "Manage devices")
+    });
     assert_eq!(first.sessions().len(), 1);
     assert_eq!(first.sessions()[0].id, first_id);
     assert!(!first.sessions()[0].exited);

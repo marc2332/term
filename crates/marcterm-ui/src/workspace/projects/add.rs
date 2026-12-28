@@ -56,75 +56,82 @@ impl Component for AddProjectModal {
             .on_close_request(on_close_request)
             .maybe(self.show, |el| {
                 el.child(PopupTitle::new("Add Project".to_string()))
-                    .child(PopupContent::new()
                     .child(
-                        rect()
-                            .width(Size::fill())
-                            .vertical()
-                            .spacing(12.)
-                            .child(
-                                label()
-                                    .text("Path to a git repository.")
-                                    .body()
-                                    .color((150, 150, 150)),
-                            )
+                        PopupContent::new()
                             .child(
                                 rect()
                                     .width(Size::fill())
-                                    .horizontal()
-                                    .content(Content::flex())
-                                    .cross_align(Alignment::Center)
-                                    .spacing(8.)
+                                    .vertical()
+                                    .spacing(12.)
                                     .child(
-                                        Input::new(path)
-                                            .flat()
-                                            .rounded_full()
-                                            .layout_variant(InputLayoutVariant::Expanded)
-                                            .width(Size::flex(1.))
-                                            .placeholder("~/Projects/myproject")
-                                            .auto_focus(true)
-                                            .on_submit(submit),
-                                    ),
+                                        label()
+                                            .text("Path to a git repository.")
+                                            .body()
+                                            .color((150, 150, 150)),
+                                    )
+                                    .child(
+                                        rect()
+                                            .width(Size::fill())
+                                            .horizontal()
+                                            .content(Content::flex())
+                                            .cross_align(Alignment::Center)
+                                            .spacing(8.)
+                                            .child(
+                                                Input::new(path)
+                                                    .flat()
+                                                    .rounded_full()
+                                                    .layout_variant(InputLayoutVariant::Expanded)
+                                                    .width(Size::flex(1.))
+                                                    .placeholder("~/Projects/myproject")
+                                                    .auto_focus(true)
+                                                    .on_submit(submit),
+                                            ),
+                                    )
+                                    .maybe(!recent.is_empty(), |el| {
+                                        el.child(
+                                            label()
+                                                .text("Recent projects")
+                                                .caption()
+                                                .color((150, 150, 150)),
+                                        )
+                                        .child(
+                                            rect()
+                                                .width(Size::fill())
+                                                .vertical()
+                                                .spacing(2.)
+                                                .children(recent.into_iter().map(|project| {
+                                                    RecentProjectRow {
+                                                        root: project.root,
+                                                        on_open: open.into(),
+                                                    }
+                                                })),
+                                        )
+                                    }),
                             )
-                            .maybe(!recent.is_empty(), |el| {
-                                el.child(
-                                    label()
-                                        .text("Recent projects")
-                                        .caption()
-                                        .color((150, 150, 150)),
-                                )
-                                .child(
-                                    rect().width(Size::fill()).vertical().spacing(2.).children(
-                                        recent.into_iter().map(|project| RecentProjectRow {
-                                            root: project.root,
-                                            on_open: open.into(),
-                                        }),
-                                    ),
-                                )
-                            }),
-                    )
-                    .maybe_child(error.as_deref().map(|error| {
-                        label()
-                            .text(error.to_string())
-                            .body()
-                            .color((235, 100, 100))
-                            .max_lines(3)
-                    }))
-                    )
-                    .child(PopupButtons::new()
-                    .child(
-                        Button::new()
-                            .rounded_full()
-                            .on_press(on_cancel)
-                            .child("Cancel"),
+                            .maybe_child(error.as_deref().map(|error| {
+                                label()
+                                    .text(error.to_string())
+                                    .body()
+                                    .color((235, 100, 100))
+                                    .max_lines(3)
+                            })),
                     )
                     .child(
-                        Button::new()
-                            .filled()
-                            .rounded_full()
-                            .on_press(on_add)
-                            .child("Add"),
-                    ))
+                        PopupButtons::new()
+                            .child(
+                                Button::new()
+                                    .rounded_full()
+                                    .on_press(on_cancel)
+                                    .child("Cancel"),
+                            )
+                            .child(
+                                Button::new()
+                                    .filled()
+                                    .rounded_full()
+                                    .on_press(on_add)
+                                    .child("Add"),
+                            ),
+                    )
             })
     }
 }

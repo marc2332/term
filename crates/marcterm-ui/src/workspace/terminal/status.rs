@@ -64,7 +64,7 @@ impl ComponentOwned for TerminalStatus {
                     Button::new()
                         .flat()
                         .compact()
-                        .focusable(false)
+                        .a11y_focusable(false)
                         .on_press(on_press)
                         .ripple()
                         .child("Take control"),

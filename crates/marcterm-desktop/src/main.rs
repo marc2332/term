@@ -130,7 +130,7 @@ fn android_preview() -> impl IntoElement {
         .child(
             Button::new()
                 .width(Size::fill())
-                .focusable(false)
+                .a11y_focusable(false)
                 .on_press(on_press)
                 .child("System Back"),
         )

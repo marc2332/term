@@ -105,6 +105,6 @@ impl TerminalControls {
             .rounded_full()
             .height(Size::fill())
             .padding((0., 2.))
-            .focusable(false)
+            .a11y_focusable(false)
     }
 }

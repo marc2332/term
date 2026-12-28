@@ -13,10 +13,10 @@ default = ["pty"]
 pty = ["dep:portable-pty"]
 
 [dependencies]
-freya-components = "=0.6.0-alpha.5"
-freya-sdk = "=0.6.0-alpha.5"
-freya-core = "=0.6.0-alpha.5"
-freya-engine = "=0.6.0-alpha.5"
+freya-components = { git = "https://github.com/freya-rs/freya", rev = "e09f2d7b35db1d1c7f4aecee5489c09a4246a4cc" }
+freya-sdk = { git = "https://github.com/freya-rs/freya", rev = "e09f2d7b35db1d1c7f4aecee5489c09a4246a4cc" }
+freya-core = { git = "https://github.com/freya-rs/freya", rev = "e09f2d7b35db1d1c7f4aecee5489c09a4246a4cc" }
+freya-engine = { git = "https://github.com/freya-rs/freya", rev = "e09f2d7b35db1d1c7f4aecee5489c09a4246a4cc" }
 futures-channel = "0.3.31"
 futures-lite = "2.6.1"
 keyboard-types = "0.8.0"
@@ -26,9 +26,9 @@ rio-graphics = "=0.5.29"
 rio-vt = { version = "=0.5.29", default-features = false, features = ["graphics"] }
 rustc-hash = "2.1.1"
 thiserror = "2.0.17"
-tiny-cache = "0.6.0-alpha.5"
-tiny-notify = "0.6.0-alpha.5"
-torin = "0.6.0-alpha.5"
+tiny-cache = { git = "https://github.com/freya-rs/freya", rev = "e09f2d7b35db1d1c7f4aecee5489c09a4246a4cc" }
+tiny-notify = { git = "https://github.com/freya-rs/freya", rev = "e09f2d7b35db1d1c7f4aecee5489c09a4246a4cc" }
+torin = { git = "https://github.com/freya-rs/freya", rev = "e09f2d7b35db1d1c7f4aecee5489c09a4246a4cc" }
 
 [dev-dependencies]
 freya.workspace = true
