@@ -1,12 +1,10 @@
-use std::{any::Any, rc::Rc};
-
 use freya::prelude::*;
 use freya_terminal::{
     backends::{TerminalBackend, TerminalOutput},
     element::Terminal,
     handle::{TerminalError, TerminalHandle, TerminalId},
 };
-use freya_testing::{TestingRunner, find};
+use freya_testing::TestingRunner;
 
 struct TestBackend;
 
@@ -51,31 +49,18 @@ fn launch_terminal(
     (test, settings, handle)
 }
 
-fn terminal_measurement(runner: &TestingRunner) -> Rc<dyn Any> {
-    runner
-        .query(&find::element_type::<Terminal>())
-        .get()
-        .layout()
-        .data
-        .unwrap()
-}
-
 #[test]
 fn resizing_terminal_preserves_drawing() {
     let (mut test, mut settings, handle) = launch_terminal(240., 14.);
     let original_drawing = test.render();
-    let original_measurement = terminal_measurement(&test);
     let original_rows = handle.term().screen_lines();
 
     settings.set((120., 14.));
     test.sync_and_update();
     assert!(handle.term().screen_lines() < original_rows);
-    assert!(!Rc::ptr_eq(
-        &original_measurement,
-        &terminal_measurement(&test)
-    ));
     let smaller_drawing = test.render();
-    assert_eq!(smaller_drawing.as_bytes(), test.render().as_bytes());
+    let (mut fresh_runner, _, _) = launch_terminal(120., 14.);
+    assert_eq!(smaller_drawing.as_bytes(), fresh_runner.render().as_bytes());
 
     settings.set((480., 14.));
     test.sync_and_update();

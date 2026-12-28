@@ -56,6 +56,7 @@ pub struct LongPress {
     key: DiffKey,
     duration: Duration,
     movement_tolerance: f64,
+    android_only: bool,
     enabled: bool,
     width: Size,
     height: Size,
@@ -69,6 +70,7 @@ impl LongPress {
             key: DiffKey::default(),
             duration: Duration::from_millis(500),
             movement_tolerance: 8.,
+            android_only: true,
             enabled: true,
             width: Size::fill(),
             height: Size::fill(),
@@ -83,6 +85,12 @@ impl LongPress {
 
     pub fn movement_tolerance(mut self, distance: f64) -> Self {
         self.movement_tolerance = distance.max(0.);
+        self
+    }
+
+    /// Restrict the gesture to Android builds, which is the default.
+    pub fn android_only(mut self, android_only: bool) -> Self {
+        self.android_only = android_only;
         self
     }
 
@@ -124,15 +132,16 @@ impl Component for LongPress {
             .width(self.width.clone())
             .height(self.height.clone())
             .children(self.elements.clone());
-        if !cfg!(target_os = "android") {
-            return content;
-        }
-
         let state = use_hook(|| Rc::new(RefCell::new(PressState::default())));
         use_drop({
             let state = state.clone();
             move || state.borrow_mut().cancel()
         });
+        if self.android_only && !cfg!(target_os = "android") {
+            state.borrow_mut().cancel();
+            return content;
+        }
+
         if !self.enabled {
             state.borrow_mut().cancel();
         }

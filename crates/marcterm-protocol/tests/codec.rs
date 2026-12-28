@@ -68,6 +68,19 @@ fn binary_frames_round_trip_without_copying_cached_encoding() {
 
 #[test]
 fn connection_messages_keep_existing_json_shapes() {
+    let resized = SharedTerminalEvent::new(TerminalEvent::Resized {
+        sequence: 42,
+        rows: 24,
+        columns: 80,
+    });
+    let EncodedFrame::Text(bytes) = resized.binary_message().unwrap() else {
+        panic!("Expected resize as JSON in binary mode");
+    };
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        json!({"type":"resized", "sequence":42, "rows":24, "columns":80})
+    );
+
     for (event, expected) in [
         (
             ConnectionEvent::Ready {

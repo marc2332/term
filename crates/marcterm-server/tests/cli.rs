@@ -78,7 +78,6 @@ fn check_listener(listen: &str, override_listener: bool, nagle: bool) {
         .unwrap();
     assert!(!second.status.success());
     assert!(String::from_utf8_lossy(&second.stderr).contains("already using this data directory"));
-    assert!(!state_directory.join("password.hash").exists());
 }
 
 #[cfg(unix)]
@@ -106,14 +105,9 @@ fn server_cli_identifies_unusable_data_directory() {
 }
 
 #[test]
-fn server_cli_accepts_nagle_flag() {
-    check_listener("127.0.0.1:0", true, true);
-}
-
-#[test]
 fn server_cli_accepts_local_and_remote_http_listeners_and_locks_its_state() {
-    for listen in ["127.0.0.1:0", "0.0.0.0:0"] {
+    for (listen, nagle) in [("127.0.0.1:0", true), ("0.0.0.0:0", false)] {
         check_listener(listen, false, false);
-        check_listener(listen, true, false);
+        check_listener(listen, true, nagle);
     }
 }

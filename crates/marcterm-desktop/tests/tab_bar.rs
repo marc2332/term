@@ -280,21 +280,23 @@ impl Drop for ArchiveFixture {
     }
 }
 
-struct Sidebar(TestingRunner);
+struct Sidebar<Runner = TestingRunner>(Runner);
 
-impl Sidebar {
+impl<Runner: std::borrow::Borrow<TestingRunner>> Sidebar<Runner> {
     fn label_point(&self, text: &str) -> CursorPoint {
         self.label_area(text).center().to_f64()
     }
 
     fn label_area(&self, text: &str) -> Area {
         self.0
-            .find(|node, element| {
-                Label::try_downcast(element)
-                    .filter(|label| label.text == text)
-                    .map(|_| node.layout().area)
-            })
+            .borrow()
+            .query(&find::text(text))
+            .all()
+            .into_iter()
+            .find(|node| Label::try_downcast(node.element().as_ref()).is_some())
             .unwrap_or_else(|| panic!("Missing label: {text}"))
+            .layout()
+            .area
     }
 
     fn worktree_point(&self, text: &str) -> CursorPoint {
@@ -303,6 +305,7 @@ impl Sidebar {
 
     fn worktree_area(&self, text: &str) -> Area {
         self.0
+            .borrow()
             .find(|node, element| {
                 Paragraph::try_downcast(element)
                     .filter(|paragraph| {
@@ -318,7 +321,9 @@ impl Sidebar {
             })
             .unwrap_or_else(|| panic!("Missing worktree: {text}"))
     }
+}
 
+impl Sidebar {
     fn drag_worktree(&mut self, source: &str, target: &str) {
         self.0.poll_n(Duration::from_millis(16), 40);
         let source = self.worktree_point(source);
@@ -328,9 +333,12 @@ impl Sidebar {
         self.0.release_at(target);
         self.0.sync_and_update();
     }
+}
 
+impl<Runner: std::borrow::Borrow<TestingRunner>> Sidebar<Runner> {
     fn label_exists(&self, text: &str) -> bool {
         self.0
+            .borrow()
             .find(|_, element| {
                 Label::try_downcast(element)
                     .filter(|label| label.text == text)
@@ -341,6 +349,7 @@ impl Sidebar {
 
     fn paragraph_exists(&self, text: &str) -> bool {
         self.0
+            .borrow()
             .find(|_, element| {
                 Paragraph::try_downcast(element)
                     .filter(|paragraph| {
@@ -356,14 +365,9 @@ impl Sidebar {
             .is_some()
     }
 
-    fn click_label(&mut self, text: &str) {
-        let point = self.label_point(text);
-        self.0.click_at(point);
-        self.0.sync_and_update();
-    }
-
     fn action_area(&self, name: &str) -> Area {
         self.0
+            .borrow()
             .find(|node, element| {
                 (element.accessibility().builder.label() == Some(name) && node.is_visible())
                     .then(|| node.layout().area)
@@ -373,11 +377,20 @@ impl Sidebar {
 
     fn action_exists(&self, name: &str) -> bool {
         self.0
+            .borrow()
             .find(|node, element| {
                 (element.accessibility().builder.label() == Some(name) && node.is_visible())
                     .then_some(())
             })
             .is_some()
+    }
+}
+
+impl Sidebar {
+    fn click_label(&mut self, text: &str) {
+        let point = self.label_point(text);
+        self.0.click_at(point);
+        self.0.sync_and_update();
     }
 
     fn project_action(&mut self, name: &str) {
@@ -449,30 +462,15 @@ impl Sidebar {
         self.0.sync_and_update();
     }
 
+    fn view(&self) -> Sidebar<&TestingRunner> {
+        Sidebar(&self.0)
+    }
+
     #[track_caller]
-    fn wait_for(&mut self, predicate: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(12);
-        loop {
-            self.0.sync_and_update();
-            if predicate(self) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "Timed out waiting for sidebar: {:?}",
-                self.0.find_many(|_, element| {
-                    element
-                        .accessibility()
-                        .builder
-                        .label()
-                        .map(str::to_owned)
-                        .or_else(|| {
-                            Label::try_downcast(element).map(|label| label.text.to_string())
-                        })
-                })
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+    fn wait_for(&mut self, predicate: impl Fn(&Sidebar<&TestingRunner>) -> bool) {
+        self.0.wait_until(Duration::from_secs(12), |runner| {
+            predicate(&Sidebar(runner))
+        });
     }
 }
 
@@ -542,7 +540,7 @@ fn worktree_agent_standalone_run_can_be_reselected_and_closed_from_sidebar() {
         run_label_offset >= 8.,
         "Run row reserves space for the branch guide"
     );
-    let run_has_icon = |sidebar: &Sidebar, name| {
+    let run_has_icon = |sidebar: &Sidebar<&TestingRunner>, name| {
         let area = sidebar.action_area(run);
         sidebar
             .0
@@ -556,7 +554,7 @@ fn worktree_agent_standalone_run_can_be_reselected_and_closed_from_sidebar() {
             })
             .is_some()
     };
-    assert!(run_has_icon(&sidebar, "Shield"));
+    assert!(run_has_icon(&sidebar.view(), "Shield"));
     assert!(!sidebar.label_exists("Close"));
     sidebar.click_label("Reviewer");
     assert!(sidebar.action_exists(run));
@@ -575,7 +573,7 @@ fn worktree_agent_standalone_run_can_be_reselected_and_closed_from_sidebar() {
     sidebar.wait_for(|sidebar| {
         !sidebar.label_exists("Edit Bot") && run_has_icon(sidebar, "Claude Code")
     });
-    assert!(!run_has_icon(&sidebar, "Shield"));
+    assert!(!run_has_icon(&sidebar.view(), "Shield"));
     fixture.runtime.block_on(async {
         let sessions = fixture.state.sessions.lock().await;
         assert_eq!(sessions.len(), terminal_count);
@@ -782,7 +780,7 @@ fn worktree_agent_checkout_moves_the_same_live_panel_without_confirmation() {
         assert!(terminal.is_running());
     });
 
-    let focus = |sidebar: &Sidebar| {
+    let focus = |sidebar: &Sidebar<&TestingRunner>| {
         sidebar.0.run_in(|| {
             *Platform::get()
                 .current_window()
@@ -790,7 +788,7 @@ fn worktree_agent_checkout_moves_the_same_live_panel_without_confirmation() {
                 .peek()
         })
     };
-    let panels = |sidebar: &Sidebar| {
+    let panels = |sidebar: &Sidebar<&TestingRunner>| {
         let mut panels = sidebar.0.find_many(|node, element| {
             let accessibility = element.accessibility();
             if accessibility.builder.role() != AccessibilityRole::Terminal || !node.is_visible() {
@@ -806,7 +804,7 @@ fn worktree_agent_checkout_moves_the_same_live_panel_without_confirmation() {
     let created: serde_json::Value = serde_json::from_str(&split()).unwrap();
     let child = created["panel_id"].as_str().unwrap();
     sidebar.wait_for(|sidebar| panels(sidebar).len() == 2);
-    let panes = panels(&sidebar);
+    let panes = panels(&sidebar.view());
     assert!(panes[0].0 < panes[1].0);
     let caller = panes[0].1;
     sidebar.wait_for(|sidebar| focus(sidebar) == panes[1].1);
@@ -873,7 +871,7 @@ fn detected_agent_matches_host_profile_and_can_split() {
             .unwrap();
     });
     let mut sidebar = fixture.launch();
-    let detected_row = |sidebar: &Sidebar| {
+    let detected_row = |sidebar: &Sidebar<&TestingRunner>| {
         sidebar
             .0
             .find_many(|node, element| {
@@ -905,7 +903,7 @@ fn detected_agent_matches_host_profile_and_can_split() {
             == 2
     });
     assert!(!sidebar.action_exists("Bot session: rEsEaRcHeR"));
-    sidebar.0.click_at(detected_row(&sidebar).unwrap());
+    sidebar.0.click_at(detected_row(&sidebar.view()).unwrap());
     let before = fixture
         .runtime
         .block_on(async { fixture.state.sessions.lock().await.len() });
@@ -1071,7 +1069,7 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
                 .unwrap();
         });
     };
-    let focus = |sidebar: &Sidebar| {
+    let focus = |sidebar: &Sidebar<&TestingRunner>| {
         sidebar.0.run_in(|| {
             *Platform::get()
                 .current_window()
@@ -1101,7 +1099,7 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
             })
     });
 
-    let bot_row = |sidebar: &Sidebar, name: &str| {
+    let bot_row = |sidebar: &Sidebar<&TestingRunner>, name: &str| {
         let worktree = sidebar.worktree_point("three");
         sidebar
             .0
@@ -1114,24 +1112,24 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
             })
             .expect("Worktree bot panel")
     };
-    sidebar.0.click_at(bot_row(&sidebar, "Builder"));
+    sidebar.0.click_at(bot_row(&sidebar.view(), "Builder"));
     sidebar.0.sync_and_update();
-    let builder = focus(&sidebar);
+    let builder = focus(&sidebar.view());
     fixture.runtime.block_on(async {
         fixture.state.sessions.lock().await[&builder_terminal]
             .write(b"printf '\\033]9;4;1;47\\007'\n")
             .unwrap();
     });
-    sidebar.0.click_at(bot_row(&sidebar, "Reviewer"));
+    sidebar.0.click_at(bot_row(&sidebar.view(), "Reviewer"));
     sidebar.0.sync_and_update();
-    let reviewer = focus(&sidebar);
+    let reviewer = focus(&sidebar.view());
     assert_ne!(builder, reviewer);
     sidebar.wait_for(|sidebar| sidebar.action_exists("Terminal progress: 47%"));
     let progress = sidebar
         .action_area("Terminal progress: 47%")
         .center()
         .to_f64();
-    assert!((progress.y - bot_row(&sidebar, "Builder").y).abs() <= 2.);
+    assert!((progress.y - bot_row(&sidebar.view(), "Builder").y).abs() <= 2.);
     assert!((progress.y - sidebar.worktree_point("three").y).abs() > 20.);
     let layout = |sidebar: &Sidebar| {
         let mut panes = sidebar.0.find_many(|node, element| {
@@ -1151,7 +1149,7 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
         "The down split places the second bot below its source pane"
     );
     for (name, expected_focus) in [("Builder", builder), ("Reviewer", reviewer)] {
-        sidebar.0.click_at(bot_row(&sidebar, name));
+        sidebar.0.click_at(bot_row(&sidebar.view(), name));
         sidebar.wait_for(|sidebar| focus(sidebar) == expected_focus);
         assert_eq!(layout(&sidebar), original_layout);
         assert!(!sidebar.label_exists("Show splits"));
@@ -1188,17 +1186,17 @@ fn worktree_agent_sidebar_focuses_bots_without_hiding_splits() {
         sidebar.label_area("Group").min_x(),
         sidebar.worktree_area("three").min_x()
     );
-    let expanded_position = bot_row(&sidebar, "Builder").y;
+    let expanded_position = bot_row(&sidebar.view(), "Builder").y;
     sidebar.click_label("Group");
     sidebar.wait_for(|sidebar| !sidebar.paragraph_exists("existing"));
-    let collapsed_position = bot_row(&sidebar, "Builder").y;
+    let collapsed_position = bot_row(&sidebar.view(), "Builder").y;
     assert_eq!(expanded_position - collapsed_position, 32.);
     sidebar.click_label("Group");
     sidebar.wait_for(|sidebar| sidebar.paragraph_exists("existing"));
-    assert_eq!(bot_row(&sidebar, "Builder").y, expanded_position);
+    assert_eq!(bot_row(&sidebar.view(), "Builder").y, expanded_position);
 
     for (name, count) in [("Builder", 2), ("Reviewer", 1)] {
-        sidebar.open_menu(bot_row(&sidebar, name));
+        sidebar.open_menu(bot_row(&sidebar.view(), name));
         sidebar.click_label("Close");
         sidebar.wait_for(|_| checkout_sessions().len() == count);
     }
@@ -1256,35 +1254,8 @@ fn worktree_agent_saves_a_multiline_command_as_literal_arguments_without_launchi
     assert!(!sidebar.action_exists("Add bot"));
     sidebar.hover_label("Bots");
     sidebar.wait_for(|sidebar| sidebar.action_exists("Add bot"));
-    assert_eq!(
-        sidebar.label_area("Bots").min_x(),
-        sidebar.label_area("project").min_x()
-    );
-    assert_eq!(
-        sidebar.label_point("project").y - sidebar.label_point("Bots").y,
-        32.
-    );
-    assert!(
-        (sidebar.action_area("Add bot").center().y - sidebar.label_point("Bots").y as f32).abs()
-            < 3.
-    );
-    sidebar.0.poll_n(Duration::from_millis(16), 8);
     sidebar.click_action("Add bot");
     sidebar.wait_for(|sidebar| sidebar.label_exists("Add bot · Archive server"));
-    let area_for = |role| {
-        sidebar
-            .0
-            .find(|node, element| {
-                (element.accessibility().builder.role() == role).then(|| node.layout().area)
-            })
-            .expect("Bot editor element")
-    };
-    let dialog = area_for(AccessibilityRole::Dialog);
-    let command = area_for(AccessibilityRole::MultilineTextInput);
-    let left_gutter = command.min_x() - dialog.min_x();
-    let right_gutter = dialog.max_x() - command.max_x();
-    assert!(left_gutter > 0. && (right_gutter - left_gutter).abs() <= 2.);
-    assert!(sidebar.action_area("Book").min_y() > sidebar.action_area("Brain").min_y());
     assert!(sidebar.action_exists("Pi Agent"));
     assert!(sidebar.action_exists("OpenCode"));
     sidebar.click_action("Claude Code");

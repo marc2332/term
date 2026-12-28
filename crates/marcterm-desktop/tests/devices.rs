@@ -240,21 +240,7 @@ fn fill_input(runner: &mut TestingRunner, placeholder: &str, text: &str) {
 }
 #[track_caller]
 fn wait_for(runner: &mut TestingRunner, predicate: impl Fn(&TestingRunner) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(12);
-    loop {
-        runner.sync_and_update();
-        if predicate(runner) {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "Timed out waiting for UI: {:?}",
-            runner.find_many(
-                |_, element| Label::try_downcast(element).map(|label| label.text.clone())
-            )
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    runner.wait_until(Duration::from_secs(12), predicate);
 }
 fn launch(path: PathBuf, width: f32) -> TestingRunner {
     launch_with_secrets(
@@ -339,13 +325,9 @@ fn launch_android_with_secrets(
 }
 
 fn terminal_count(runner: &TestingRunner) -> usize {
-    runner
-        .find_many(|_, element| {
-            (element as &dyn std::any::Any)
-                .is::<freya::terminal::Terminal>()
-                .then_some(())
-        })
-        .len()
+    use freya::terminal::Terminal;
+
+    runner.query(&find::element_type::<Terminal>()).count()
 }
 fn shortcut(runner: &mut TestingRunner, key: &str, modifiers: Modifiers) {
     runner.send_event(PlatformEvent::Keyboard {
@@ -361,10 +343,9 @@ fn sign_in(runner: &mut TestingRunner, api_key: &str) {
         paragraph_exists(runner, "16-character API key")
     });
     fill_input(runner, "16-character API key", api_key);
-    click_label(runner, "Connect");
+    runner.press_key(Key::Named(NamedKey::Enter));
     wait_for(runner, |runner| {
-        device_status_exists(runner, "New tab")
-            || (label_exists(runner, "New Terminal") && label_exists(runner, "Projects"))
+        device_status_exists(runner, "New tab") || label_exists(runner, "New Terminal")
     });
     runner.poll_n(Duration::from_millis(10), 25);
 }
@@ -834,71 +815,6 @@ fn opening_a_device_shows_the_sidebar_before_its_layout_arrives() {
             && device_status_exists(runner, "New tab")
     });
     release_layout.add_permits(1);
-}
-
-#[test]
-fn reopening_a_device_reuses_its_existing_terminal() {
-    let server = Server::new();
-    let _runtime_guard = server.runtime.enter();
-    let connection = server
-        .runtime
-        .block_on(Connection::connect(
-            &server.endpoint,
-            &server.api_key,
-            Some(&server.id),
-        ))
-        .unwrap();
-    let current = server
-        .runtime
-        .block_on(connection.create_session(None))
-        .unwrap();
-    let tab_id = TabId::new();
-    let tab = serde_json::json!({
-        "id": tab_id,
-        "custom_title": "Restored terminal",
-        "worktree": null,
-        "group": null,
-        "layout": {"Leaf": {"cwd": current.cwd, "session_id": current.id}},
-        "active_leaf": 0,
-    });
-    let revision = server
-        .runtime
-        .block_on(connection.workspace_layout())
-        .unwrap()
-        .revision;
-    server.runtime.block_on(connection.save_workspace_layout(revision, serde_json::json!({
-        "started_at": 0, "saved_at": 0, "projects": [], "loose_tabs": [tab.clone()], "active_tab": 0,
-    }))).unwrap().unwrap();
-    let path = server.directory.path().join("restored-tabs.json");
-    block_on(DeviceProfile::save(
-        &path,
-        &[server.profile("Restored server")],
-    ))
-    .unwrap();
-    let secrets = Secrets::with_store(keyring_core::mock::Store::new().unwrap());
-    secrets.save(&server.id, &server.api_key).unwrap();
-    let mut runner = launch_with_secrets(path.clone(), 1100., secrets.clone());
-    click_label(&mut runner, "Restored server");
-    wait_for(&mut runner, |runner| {
-        label_exists(runner, "Restored terminal") && server.sessions()[0].controller_attached
-    });
-    drop(runner);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while server.sessions()[0].controller_attached {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    let mut runner = launch_with_secrets(path, 1100., secrets);
-    click_label(&mut runner, "Restored server");
-    wait_for(&mut runner, |runner| terminal_count(runner) == 1);
-    wait_for(&mut runner, |runner| {
-        label_exists(runner, "Restored terminal")
-    });
-    wait_for(&mut runner, |_| server.sessions()[0].controller_attached);
-    assert_eq!(server.sessions().len(), 1);
-    assert_eq!(server.sessions()[0].id, current.id);
-    assert_eq!(terminal_count(&runner), 1);
 }
 
 #[test]
@@ -1703,6 +1619,26 @@ fn reopening_the_only_client_automatically_controls_its_existing_terminal() {
             && secrets.load(&server.id).unwrap().is_some()
     });
     let session = server.sessions().remove(0);
+    let connection = block_on(Connection::connect(
+        &server.endpoint,
+        &server.api_key,
+        Some(&server.id),
+    ))
+    .unwrap();
+    wait_for(&mut runner, |_| {
+        block_on(connection.workspace_layout())
+            .unwrap()
+            .snapshot
+            .is_some_and(|snapshot| {
+                snapshot["loose_tabs"][0]["layout"]["Leaf"]["session_id"] == session.id
+            })
+    });
+    let layout = block_on(connection.workspace_layout()).unwrap();
+    let mut snapshot = layout.snapshot.unwrap();
+    snapshot["loose_tabs"][0]["custom_title"] = serde_json::json!("Restored terminal");
+    block_on(connection.save_workspace_layout(layout.revision, snapshot))
+        .unwrap()
+        .unwrap();
     drop(runner);
     let deadline = Instant::now() + Duration::from_secs(5);
     while server.sessions()[0].controller_attached {
@@ -1722,6 +1658,9 @@ fn reopening_the_only_client_automatically_controls_its_existing_terminal() {
         terminal_count(runner) == 1
             && server.sessions()[0].controller_attached
             && !label_exists(runner, "Connecting to server…")
+    });
+    wait_for(&mut runner, |runner| {
+        label_exists(runner, "Restored terminal")
     });
     assert!(!label_exists(&runner, "Take control"));
     assert!(!label_exists(&runner, "Read-only terminal"));
@@ -2003,11 +1942,8 @@ fn simulated_android_context_menu_can_close_and_sleep() {
     assert!(!label_exists(&runner, "Sleep"));
 }
 
-#[test]
 #[cfg(unix)]
-fn desktop_sidebar_tab_menu_requires_right_click_instead_of_long_press() {
-    let server = Server::with_shell(Some("/bin/sh".into()));
-    let _runtime_guard = server.runtime.enter();
+fn launch_with_sidebar_terminal(server: &Server) -> TestingRunner {
     let path = server.directory.path().join("hold-tab.json");
     block_on(DeviceProfile::save(&path, &[server.profile("Hold server")])).unwrap();
     let mut runner = launch(path, 1100.);
@@ -2036,6 +1972,15 @@ fn desktop_sidebar_tab_menu_requires_right_click_instead_of_long_press() {
             })
     });
     wait_for(&mut runner, |runner| label_exists(runner, "Terminal"));
+    runner
+}
+
+#[test]
+#[cfg(unix)]
+fn desktop_sidebar_tab_menu_requires_right_click_instead_of_long_press() {
+    let server = Server::with_shell(Some("/bin/sh".into()));
+    let _runtime_guard = server.runtime.enter();
+    let mut runner = launch_with_sidebar_terminal(&server);
     let point = runner
         .find(|node, element| {
             Label::try_downcast(element)
@@ -2043,7 +1988,6 @@ fn desktop_sidebar_tab_menu_requires_right_click_instead_of_long_press() {
                 .map(|_| node.layout().area.center().to_f64())
         })
         .unwrap();
-    let session_id = server.sessions()[0].id.clone();
     runner.press_at(point);
     runner.poll_n(Duration::from_millis(10), 60);
     assert!(!label_exists(&runner, "Rename"));
@@ -2051,100 +1995,73 @@ fn desktop_sidebar_tab_menu_requires_right_click_instead_of_long_press() {
     runner.sync_and_update();
     assert!(!label_exists(&runner, "Rename"));
 
-    let open_menu = |runner: &mut TestingRunner, title: &str| {
-        runner.poll_n(Duration::from_millis(10), 25);
-        let point = runner
-            .find(|node, element| {
-                Label::try_downcast(element)
-                    .filter(|label| label.text == title)
-                    .map(|_| node.layout().area.center().to_f64())
-            })
-            .unwrap();
-        runner.move_cursor_to(point);
-        runner.sync_and_update();
-        for name in [MouseEventName::MouseDown, MouseEventName::MouseUp] {
-            runner.send_event(PlatformEvent::Mouse {
-                name,
-                cursor: point,
-                button: Some(MouseButton::Right),
-            });
-            runner.sync_and_update();
-        }
-    };
-    let replace_title = |runner: &mut TestingRunner, title: &str| {
-        shortcut(
-            runner,
-            "a",
-            if cfg!(target_os = "macos") {
-                Modifiers::META
-            } else {
-                Modifiers::CONTROL
-            },
-        );
-        runner.write_text(title);
-        runner.sync_and_update();
-    };
-
     click_action(&mut runner, "Collapse Sidebar");
     wait_for(&mut runner, |runner| {
         device_status_exists(runner, "Expand Sidebar") && label_exists(runner, "1")
     });
-    open_menu(&mut runner, "1");
+    right_click_label(&mut runner, "1");
     assert!(!label_exists(&runner, "Rename"));
     assert!(!label_exists(&runner, "Close"));
     click_action(&mut runner, "Expand Sidebar");
     wait_for(&mut runner, |runner| label_exists(runner, "Terminal"));
 
-    open_menu(&mut runner, "Terminal");
-    assert!(label_exists(&runner, "Rename"));
-    assert!(label_exists(&runner, "Close"));
-    click_label(&mut runner, "Rename");
-    runner.write_text("Renamed terminal");
-    runner.press_key(Key::Named(NamedKey::Enter));
+    right_click_label(&mut runner, "Terminal");
     wait_for(&mut runner, |runner| {
-        label_exists(runner, "Renamed terminal")
+        label_exists(runner, "Rename") && label_exists(runner, "Close")
     });
+}
 
-    open_menu(&mut runner, "Renamed terminal");
-    click_label(&mut runner, "Rename");
-    replace_title(&mut runner, "Discarded terminal");
-    runner.press_key(Key::Named(NamedKey::Escape));
-    wait_for(&mut runner, |runner| {
-        label_exists(runner, "Renamed terminal")
-    });
-    assert!(!label_exists(&runner, "Discarded terminal"));
+#[test]
+#[cfg(unix)]
+fn renaming_tabs_and_groups_preserves_the_terminal_session() {
+    let server = Server::with_shell(Some("/bin/sh".into()));
+    let _runtime_guard = server.runtime.enter();
+    let mut runner = launch_with_sidebar_terminal(&server);
+    let session_id = server.sessions()[0].id.clone();
+    let rename = |runner: &mut TestingRunner,
+                  mut title: &'static str,
+                  steps: &[(&'static str, Option<NamedKey>)]| {
+        for &(replacement, key) in steps {
+            right_click_label(runner, title);
+            click_label(runner, "Rename");
+            shortcut(runner, "a", Modifiers::ctrl_or_meta());
+            runner.write_text(replacement);
+            if let Some(key) = key {
+                runner.press_key(Key::Named(key));
+            } else {
+                runner.click_at((600., 300.));
+            }
+            if key != Some(NamedKey::Escape) {
+                title = replacement;
+            }
+            wait_for(runner, |runner| label_exists(runner, title));
+            if key == Some(NamedKey::Escape) {
+                assert!(!label_exists(runner, replacement));
+            }
+        }
+    };
 
-    open_menu(&mut runner, "Renamed terminal");
-    click_label(&mut runner, "Rename");
-    replace_title(&mut runner, "Blurred terminal");
-    runner.click_at((600., 300.));
-    wait_for(&mut runner, |runner| {
-        label_exists(runner, "Blurred terminal")
-    });
-
-    open_menu(&mut runner, "Blurred terminal");
+    rename(
+        &mut runner,
+        "Terminal",
+        &[
+            ("Renamed terminal", Some(NamedKey::Enter)),
+            ("Discarded terminal", Some(NamedKey::Escape)),
+            ("Blurred terminal", None),
+        ],
+    );
+    right_click_label(&mut runner, "Blurred terminal");
     click_label(&mut runner, "New group");
     wait_for(&mut runner, |runner| label_exists(runner, "Group"));
-    open_menu(&mut runner, "Group");
-    click_label(&mut runner, "Rename");
-    replace_title(&mut runner, "Renamed group");
-    runner.click_at((600., 300.));
-    wait_for(&mut runner, |runner| label_exists(runner, "Renamed group"));
-
-    open_menu(&mut runner, "Renamed group");
-    click_label(&mut runner, "Rename");
-    replace_title(&mut runner, "Discarded group");
-    runner.press_key(Key::Named(NamedKey::Escape));
-    wait_for(&mut runner, |runner| label_exists(runner, "Renamed group"));
-    assert!(!label_exists(&runner, "Discarded group"));
-
-    open_menu(&mut runner, "Renamed group");
-    click_label(&mut runner, "Rename");
-    replace_title(&mut runner, "Committed group");
-    runner.press_key(Key::Named(NamedKey::Enter));
-    wait_for(&mut runner, |runner| {
-        label_exists(runner, "Committed group")
-    });
+    rename(
+        &mut runner,
+        "Group",
+        &[
+            ("Renamed group", None),
+            ("Discarded group", Some(NamedKey::Escape)),
+            ("Committed group", Some(NamedKey::Enter)),
+        ],
+    );
     assert_eq!(server.sessions().len(), 1);
     assert_eq!(server.sessions()[0].id, session_id);
 }

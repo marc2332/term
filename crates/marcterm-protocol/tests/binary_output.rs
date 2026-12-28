@@ -20,13 +20,3 @@ fn binary_output_preserves_every_byte_and_sequence() {
     let json: serde_json::Value = serde_json::from_slice(&text).unwrap();
     assert_eq!(json["data"], serde_json::json!(data));
 }
-
-#[test]
-fn binary_protocol_keeps_control_events_as_json() {
-    let event = SharedTerminalEvent::new(TerminalEvent::Resized {
-        sequence: 42,
-        rows: 24,
-        columns: 80,
-    });
-    assert!(matches!(event.binary_message().unwrap(), Message::Text(_)));
-}

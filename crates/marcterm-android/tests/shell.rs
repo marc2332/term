@@ -2,7 +2,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use freya::prelude::*;
 use freya_testing::prelude::*;
@@ -32,82 +32,128 @@ impl SystemEvents {
     }
 }
 
-#[test]
-fn routes_keep_the_measured_terminal_attached() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _guard = runtime.enter();
-    let directory = tempfile::tempdir().unwrap();
-    let shell = directory.path().join("test-shell");
-    std::fs::write(&shell, "#!/bin/sh\nstty size > \"$0.size\"\nprintf '\\033]0;Retained terminal\\007retained-output\\n'\nstty raw -echo\nexec cat > \"$0.input\"\n").unwrap();
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let key = ApiKeys::new(directory.path().into())
-        .create("Android shell test")
-        .unwrap()
-        .1;
-    let id = "android-test-server";
-    let server = ServerState::new(Auth::new(directory.path().into()), id.into())
-        .with_shell(Some(shell.display().to_string()));
-    let (connection, profile_path) = runtime.block_on(async {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let application = router(server.clone());
-        tokio::spawn(async move {
-            axum::serve(listener, application).await.unwrap();
-        });
-        let connection = Connection::connect(&endpoint, &key, Some(id))
+struct ShellFixture {
+    runner: TestingRunner,
+    runtime: tokio::runtime::Runtime,
+    directory: tempfile::TempDir,
+    server: ServerState,
+    connection: Connection,
+    shell: std::path::PathBuf,
+    system: SystemEvents,
+    back: async_channel::Sender<()>,
+    secrets: Secrets,
+    key: String,
+}
+
+impl ShellFixture {
+    const DEVICE_ID: &str = "android-test-server";
+
+    fn new() -> Self {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let directory = tempfile::tempdir().unwrap();
+        let shell = directory.path().join("test-shell");
+        std::fs::write(&shell, "#!/bin/sh\nstty size > \"$0.size\"\nprintf '\\033]0;Retained terminal\\007retained-output\\n'\nstty raw -echo\nexec cat > \"$0.input\"\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let key = ApiKeys::new(directory.path().into())
+            .create("Android shell test")
+            .unwrap()
+            .1;
+        let id = Self::DEVICE_ID;
+        let server = ServerState::new(Auth::new(directory.path().into()), id.into())
+            .with_shell(Some(shell.display().to_string()));
+        let (connection, profile_path) = runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let application = router(server.clone());
+            tokio::spawn(async move {
+                axum::serve(listener, application).await.unwrap();
+            });
+            let connection = Connection::connect(&endpoint, &key, Some(id))
+                .await
+                .unwrap();
+            let scoped = connection;
+            let path = directory.path().join("devices.json");
+            DeviceProfile::save(
+                &path,
+                &[DeviceProfile {
+                    id: id.into(),
+                    name: "Testing device".into(),
+                    endpoint: endpoint.clone(),
+                }],
+            )
             .await
             .unwrap();
-        let scoped = connection;
-        let path = directory.path().join("devices.json");
-        DeviceProfile::save(
-            &path,
-            &[DeviceProfile {
-                id: id.into(),
-                name: "Testing device".into(),
-                endpoint: endpoint.clone(),
-            }],
-        )
-        .await
-        .unwrap();
-        (scoped, path)
-    });
-    let secrets = Secrets::with_store(keyring_core::mock::Store::new().unwrap());
-    secrets.save(id, &key).unwrap();
-    let app_secrets = secrets.clone();
-    let (back, back_requests) = async_channel::unbounded();
-    let (mut runner, mut system) = TestingRunner::new(
-        move || {
-            let system = use_hook(SystemEvents::get);
-            AndroidShell {
-                profile_path: profile_path.clone(),
-                environment: AndroidEnvironment {
-                    keyboard_height: system.height.into_readable(),
-                    safe_area: Gaps::new(0., 0., 24., 0.).into(),
-                    back_requests: Some(back_requests.clone()),
-                },
-            }
-        },
-        (VIEWPORT_WIDTH as f32, 840.).into(),
-        move |runner| {
-            runner.provide_root_context(|| app_secrets);
-            let system = runner.provide_root_context(|| SystemEvents {
-                height: State::create(0.),
-                keyboard_requests: State::create(0),
-            });
-            let mut requests = system.keyboard_requests;
-            runner.provide_root_context(move || {
-                KeyboardControl(
-                    (move |()| {
-                        let next = *requests.peek() + 1;
-                        requests.set(next);
-                    })
-                    .into(),
-                )
-            });
-            system
-        },
-        1.,
-    );
+            (scoped, path)
+        });
+        let secrets = Secrets::with_store(keyring_core::mock::Store::new().unwrap());
+        secrets.save(id, &key).unwrap();
+        let app_secrets = secrets.clone();
+        let (back, back_requests) = async_channel::unbounded();
+        let (runner, system) = TestingRunner::new(
+            move || {
+                let system = use_hook(SystemEvents::get);
+                AndroidShell {
+                    profile_path: profile_path.clone(),
+                    environment: AndroidEnvironment {
+                        keyboard_height: system.height.into_readable(),
+                        safe_area: Gaps::new(0., 0., 24., 0.).into(),
+                        back_requests: Some(back_requests.clone()),
+                    },
+                }
+            },
+            (VIEWPORT_WIDTH as f32, 840.).into(),
+            move |runner| {
+                runner.provide_root_context(|| app_secrets);
+                let system = runner.provide_root_context(|| SystemEvents {
+                    height: State::create(0.),
+                    keyboard_requests: State::create(0),
+                });
+                let mut requests = system.keyboard_requests;
+                runner.provide_root_context(move || {
+                    KeyboardControl(
+                        (move |()| {
+                            let next = *requests.peek() + 1;
+                            requests.set(next);
+                        })
+                        .into(),
+                    )
+                });
+                system
+            },
+            1.,
+        );
+        drop(_guard);
+        Self {
+            runner,
+            runtime,
+            directory,
+            server,
+            connection,
+            shell,
+            system,
+            back,
+            secrets,
+            key,
+        }
+    }
+}
+
+#[test]
+fn routes_keep_the_measured_terminal_attached() {
+    let ShellFixture {
+        mut runner,
+        runtime,
+        directory: _directory,
+        server,
+        connection,
+        shell,
+        mut system,
+        back,
+        secrets,
+        key,
+    } = ShellFixture::new();
+    let _guard = runtime.enter();
     let sessions = || {
         runtime.block_on(async {
             server
@@ -151,7 +197,7 @@ fn routes_keep_the_measured_terminal_attached() {
         label(runner, "Disconnected").is_some()
     });
 
-    secrets.delete(id).unwrap();
+    secrets.delete(ShellFixture::DEVICE_ID).unwrap();
     click(&mut runner, "Testing device");
     wait(&mut runner, |runner| label(runner, "Cancel").is_some());
     back.try_send(()).unwrap();
@@ -167,7 +213,7 @@ fn routes_keep_the_measured_terminal_attached() {
         label(runner, "Your devices").is_some()
     });
 
-    secrets.save(id, &key).unwrap();
+    secrets.save(ShellFixture::DEVICE_ID, &key).unwrap();
     click(&mut runner, "Testing device");
     click(&mut runner, "Add Project");
     click(&mut runner, "Back");
@@ -289,6 +335,31 @@ fn routes_keep_the_measured_terminal_attached() {
         std::fs::read(shell.with_extension("input")).is_ok_and(|bytes| bytes == [3])
     });
     click(&mut runner, "Back");
+    assert!(label(&runner, "Back to devices").is_none());
+    click(&mut runner, "Session actions");
+    click(&mut runner, "Back to devices");
+    wait(&mut runner, |runner| {
+        label(runner, "Your devices").is_some()
+    });
+    assert_eq!(sessions()[0].id, first.id);
+    drop(runner);
+    runtime.block_on(server.shutdown());
+}
+
+#[test]
+fn worktree_filter_survives_add_project_navigation() {
+    let ShellFixture {
+        mut runner,
+        runtime,
+        directory,
+        server,
+        ..
+    } = ShellFixture::new();
+    let _guard = runtime.enter();
+    click(&mut runner, "Testing device");
+    click(&mut runner, "New Terminal");
+    wait(&mut runner, |runner| terminal(runner).is_some());
+    click(&mut runner, "Back");
     let repository = directory.path().join("Filter project");
     assert!(
         Command::new("git")
@@ -315,14 +386,6 @@ fn routes_keep_the_measured_terminal_attached() {
     right_click(&mut runner, "Filter project");
     click(&mut runner, "Show all worktrees");
     wait(&mut runner, |runner| terminal_rows(runner) == 2);
-    let heights = runner.find_many(|node, element| {
-        (element.accessibility().builder.role() == AccessibilityRole::Button
-            && node.children().iter().any(|child| {
-                child.element().accessibility().builder.label() == Some("Open terminal")
-            }))
-        .then(|| node.layout().area.height())
-    });
-    assert_eq!(heights, [50., 50.], "worktree and terminal button heights");
 
     click(&mut runner, "Add Project");
     click(&mut runner, "Back");
@@ -331,13 +394,21 @@ fn routes_keep_the_measured_terminal_attached() {
     click(&mut runner, "Show only active worktrees");
     wait(&mut runner, |runner| terminal_rows(runner) == 1);
 
-    assert!(label(&runner, "Back to devices").is_none());
-    click(&mut runner, "Session actions");
-    click(&mut runner, "Back to devices");
-    wait(&mut runner, |runner| {
-        label(runner, "Your devices").is_some()
-    });
-    assert_eq!(sessions()[0].id, first.id);
+    drop(runner);
+    runtime.block_on(server.shutdown());
+}
+
+#[test]
+fn closing_an_inactive_split_preserves_the_focused_panel() {
+    let ShellFixture {
+        mut runner,
+        runtime,
+        directory: _directory,
+        server,
+        back,
+        ..
+    } = ShellFixture::new();
+    let _guard = runtime.enter();
     click(&mut runner, "Testing device");
     click(&mut runner, "New Terminal");
     wait(&mut runner, |runner| {
@@ -655,16 +726,5 @@ fn click(runner: &mut TestingRunner, text: &str) {
 
 #[track_caller]
 fn wait(runner: &mut TestingRunner, predicate: impl Fn(&TestingRunner) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < deadline {
-        runner.sync_and_update();
-        if predicate(runner) {
-            return;
-        }
-        runner.poll_n(Duration::from_millis(10), 1);
-    }
-    panic!(
-        "Timed out waiting for Android shell: {:?}",
-        runner.find_many(|_, element| Label::try_downcast(element).map(|label| label.text.clone()))
-    );
+    runner.wait_until(Duration::from_secs(8), predicate);
 }

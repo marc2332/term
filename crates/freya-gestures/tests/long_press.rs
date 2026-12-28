@@ -17,7 +17,7 @@ impl Counters {
     }
 }
 
-fn app() -> impl IntoElement {
+fn app(android_only: bool) -> impl IntoElement {
     let mut counters = use_hook(Counters::get);
     rect().expanded().maybe(*counters.visible.read(), |el| {
         let on_press = move |_| *counters.taps.write() += 1;
@@ -26,6 +26,7 @@ fn app() -> impl IntoElement {
 
         el.child(
             LongPress::new(on_long_press)
+                .maybe(!android_only, |gesture| gesture.android_only(false))
                 .duration(Duration::from_millis(30))
                 .movement_tolerance(8.)
                 .width(Size::px(200.))
@@ -35,9 +36,9 @@ fn app() -> impl IntoElement {
     })
 }
 
-fn launch() -> (TestingRunner, Counters) {
+fn launch(android_only: bool) -> (TestingRunner, Counters) {
     let (mut runner, counters) = TestingRunner::new(
-        app,
+        move || app(android_only),
         (300., 200.).into(),
         |runner| {
             runner.provide_root_context(|| Counters {
@@ -53,16 +54,20 @@ fn launch() -> (TestingRunner, Counters) {
 }
 
 #[test]
-fn long_press_only_activates_and_suppresses_release_on_android() {
-    for is_touch in [true, false] {
-        let (mut runner, counters) = launch();
+fn long_press_respects_the_platform_policy_and_suppresses_release_when_active() {
+    for (android_only, is_touch) in [(true, true), (true, false), (false, true), (false, false)] {
+        let (mut runner, counters) = launch(android_only);
         if is_touch {
             runner.press_touch_at((50., 50.));
         } else {
             runner.press_at((50., 50.));
         }
-        runner.poll_n(Duration::from_millis(10), 8);
-        let long_press = cfg!(target_os = "android");
+        let long_press = !android_only || cfg!(target_os = "android");
+        if long_press {
+            runner.wait_until(Duration::from_secs(1), |_| *counters.holds.peek() == 1);
+        } else {
+            runner.poll_n(Duration::from_millis(10), 8);
+        }
         assert_eq!(*counters.holds.peek(), usize::from(long_press));
 
         if is_touch {
@@ -78,7 +83,7 @@ fn long_press_only_activates_and_suppresses_release_on_android() {
 
 #[test]
 fn early_release_preserves_normal_taps_and_cancels_long_press() {
-    let (mut runner, counters) = launch();
+    let (mut runner, counters) = launch(false);
     runner.press_touch_at((50., 50.));
     runner.release_touch_at((50., 50.));
     runner.poll_n(Duration::from_millis(10), 5);
@@ -88,12 +93,14 @@ fn early_release_preserves_normal_taps_and_cancels_long_press() {
 
 #[test]
 fn movement_cancellation_and_unmount_prevent_activation() {
-    let (mut runner, mut counters) = launch();
+    let (mut runner, counters) = launch(false);
     runner.press_touch_at((50., 50.));
     runner.move_touch_to((80., 50.));
     runner.poll_n(Duration::from_millis(10), 5);
     assert_eq!(*counters.holds.peek(), 0);
     runner.release_touch_at((80., 50.));
+
+    let (mut runner, counters) = launch(false);
     runner.press_touch_at((50., 50.));
     runner.send_event(PlatformEvent::Touch {
         name: TouchEventName::TouchCancel,
@@ -104,6 +111,8 @@ fn movement_cancellation_and_unmount_prevent_activation() {
     });
     runner.poll_n(Duration::from_millis(10), 5);
     assert_eq!(*counters.holds.peek(), 0);
+
+    let (mut runner, mut counters) = launch(false);
     runner.press_touch_at((50., 50.));
     runner.run_in(|| counters.visible.set(false));
     runner.poll_n(Duration::from_millis(10), 5);
